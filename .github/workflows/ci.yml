@@ -1,0 +1,57 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Visual Studio 2022 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build vendored xboxrecomp runtime & run ctest
+        shell: pwsh
+        run: |
+          cmake -S third_party/xboxrecomp -B build_rt -G "Visual Studio 17 2022" -A x64
+          cmake --build build_rt --config Release --parallel
+          ctest --test-dir build_rt -C Release --output-on-failure
+
+      - name: Static analysis (/W4 /WX) on all hand-written port C sources
+        shell: cmd
+        run: |
+          cl /nologo /W4 /WX /Zs /std:c11 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
+            /Isrc /Ithird_party\xboxrecomp\include /Ithird_party\xboxrecomp\src ^
+            /Ithird_party\xboxrecomp\src\kernel /Ithird_party\xboxrecomp\src\d3d ^
+            /Ithird_party\xboxrecomp\src\audio /Ithird_party\xboxrecomp\src\input ^
+            /Ithird_party\xboxrecomp\src\nv2a /Ithird_party\xboxrecomp\src\video ^
+            /Ithird_party\xboxrecomp\src\apu /Ithird_party\xboxrecomp\src\usb ^
+            src\main.c src\recomp_manual.c src\nv2a_d3d11_backend.c src\nv2a_vsh_hlsl.c ^
+            src\xiso_extract.c src\launcher_config.c src\launcher_ui.c
+
+      - name: Compile Win32 icon & version resource
+        shell: cmd
+        run: rc /nologo /fo build_rt\sims_bustin_out.res src\sims_bustin_out.rc
+
+      - name: Validate PowerShell setup & recomp scripts (AST check)
+        shell: pwsh
+        run: |
+          foreach ($s in @("scripts/setup.ps1", "scripts/recomp.ps1")) {
+            $t = $null; $e = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $s), [ref]$t, [ref]$e)
+            if ($e.Count -gt 0) {
+              $e | Format-List
+              exit 1
+            }
+            Write-Host "[OK] $s parsed cleanly (0 errors)"
+          }
