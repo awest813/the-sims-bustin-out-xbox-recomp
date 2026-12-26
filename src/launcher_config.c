@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "launcher_config.h"
+#include "xiso_extract.h"
 
 static int dir_exists(const char *path)
 {
@@ -84,23 +85,44 @@ static void detect_base_dir(char *out, size_t out_sz)
     snprintf(out, out_sz, "%s", exe_dir);
 }
 
-static int find_first_iso_in_dir(const char *dir, char *out, size_t out_sz)
+static int find_xbox_iso_in_dir(const char *dir, char *out, size_t out_sz, int *out_exact_match)
 {
+    static const char *k_pats[2] = { "%s\\*.iso", "%s\\*.xiso" };
     char pattern[MAX_PATH * 2];
+    char fallback[MAX_PATH];
     WIN32_FIND_DATAA fd;
     HANDLE h;
+    int p;
 
-    snprintf(pattern, sizeof(pattern), "%s\\*.iso", dir);
-    h = FindFirstFileA(pattern, &fd);
-    if (h != INVALID_HANDLE_VALUE) {
+    fallback[0] = '\0';
+    for (p = 0; p < 2; p++) {
+        snprintf(pattern, sizeof(pattern), k_pats[p], dir);
+        h = FindFirstFileA(pattern, &fd);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
         do {
             if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-                snprintf(out, out_sz, "%s\\%s", dir, fd.cFileName);
-                FindClose(h);
-                return 1;
+                char cand[MAX_PATH];
+                XisoInfo info;
+                snprintf(cand, sizeof(cand), "%s\\%s", dir, fd.cFileName);
+                if (xiso_inspect(cand, &info)) {
+                    if (info.title_id_matches) {
+                        snprintf(out, out_sz, "%s", cand);
+                        if (out_exact_match) *out_exact_match = 1;
+                        FindClose(h);
+                        return 1;
+                    }
+                    if (!fallback[0])
+                        snprintf(fallback, sizeof(fallback), "%s", cand);
+                }
             }
         } while (FindNextFileA(h, &fd));
         FindClose(h);
+    }
+    if (fallback[0]) {
+        snprintf(out, out_sz, "%s", fallback);
+        if (out_exact_match) *out_exact_match = 0;
+        return 1;
     }
     return 0;
 }
@@ -109,19 +131,32 @@ static void detect_nearby_iso(const char *base_dir, char *out, size_t out_sz)
 {
     char parent[MAX_PATH];
     char sub[MAX_PATH * 2];
+    char fallback[MAX_PATH];
     WIN32_FIND_DATAA fd;
     HANDLE h;
+    int exact = 0;
 
     out[0] = '\0';
-    if (find_first_iso_in_dir(base_dir, out, out_sz))
-        return;
+    fallback[0] = '\0';
+
+    if (find_xbox_iso_in_dir(base_dir, out, out_sz, &exact)) {
+        if (exact) return;
+        snprintf(fallback, sizeof(fallback), "%s", out);
+        out[0] = '\0';
+    }
 
     snprintf(parent, sizeof(parent), "%s", base_dir);
     path_parent(parent);
-    if (!parent[0]) return;
-
-    if (find_first_iso_in_dir(parent, out, out_sz))
+    if (!parent[0]) {
+        if (fallback[0]) snprintf(out, out_sz, "%s", fallback);
         return;
+    }
+
+    if (find_xbox_iso_in_dir(parent, out, out_sz, &exact)) {
+        if (exact) return;
+        if (!fallback[0]) snprintf(fallback, sizeof(fallback), "%s", out);
+        out[0] = '\0';
+    }
 
     /* Check immediate subdirectories of parent (e.g. "..\Sims, The - Bustin' Out (USA)\*.iso") */
     snprintf(sub, sizeof(sub), "%s\\*", parent);
@@ -133,14 +168,21 @@ static void detect_nearby_iso(const char *base_dir, char *out, size_t out_sz)
              && strcmp(fd.cFileName, "..") != 0) {
                 char child[MAX_PATH * 2];
                 snprintf(child, sizeof(child), "%s\\%s", parent, fd.cFileName);
-                if (find_first_iso_in_dir(child, out, out_sz)) {
-                    FindClose(h);
-                    return;
+                if (find_xbox_iso_in_dir(child, out, out_sz, &exact)) {
+                    if (exact) {
+                        FindClose(h);
+                        return;
+                    }
+                    if (!fallback[0]) snprintf(fallback, sizeof(fallback), "%s", out);
+                    out[0] = '\0';
                 }
             }
         } while (FindNextFileA(h, &fd));
         FindClose(h);
     }
+
+    if (fallback[0])
+        snprintf(out, out_sz, "%s", fallback);
 }
 
 void launcher_config_defaults(LauncherConfig *cfg, const char *override_ini_path)

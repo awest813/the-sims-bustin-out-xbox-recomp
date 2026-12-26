@@ -108,6 +108,31 @@ function Find-CMake($vsInfo) {
     return $null
 }
 
+function Test-XboxIsoSignature($isoFile) {
+    $magic = [System.Text.Encoding]::ASCII.GetBytes("MICROSOFT*XBOX*MEDIA")
+    $offsets = @(0x10000L, 0x18310000L, 0x0FDA0000L, 0x02090000L)
+    try {
+        $fs = [System.IO.File]::OpenRead($isoFile)
+        try {
+            $buf = New-Object byte[] 20
+            foreach ($off in $offsets) {
+                if ($off + 20 -gt $fs.Length) { continue }
+                [void]$fs.Seek($off, [System.IO.SeekOrigin]::Begin)
+                if ($fs.Read($buf, 0, 20) -eq 20) {
+                    $eq = $true
+                    for ($i = 0; $i -lt 20; $i++) {
+                        if ($buf[$i] -ne $magic[$i]) { $eq = $false; break }
+                    }
+                    if ($eq) { return $true }
+                }
+            }
+        } finally {
+            $fs.Dispose()
+        }
+    } catch {}
+    return $false
+}
+
 function Find-NearbyIso {
     $searchDirs = @($RepoRoot)
     $parent = Split-Path -Parent $RepoRoot
@@ -117,11 +142,17 @@ function Find-NearbyIso {
             if ($_.FullName -ne $RepoRoot) { $searchDirs += $_.FullName }
         }
     }
+    $fallback = $null
     foreach ($d in $searchDirs) {
-        $hit = Get-ChildItem $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @(".iso", ".xiso") } | Select-Object -First 1
-        if ($hit) { return $hit.FullName }
+        $hits = Get-ChildItem $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @(".iso", ".xiso") }
+        foreach ($hit in $hits) {
+            if (Test-XboxIsoSignature $hit.FullName) {
+                if ($hit.Name -match "Sims|Bustin") { return $hit.FullName }
+                if (-not $fallback) { $fallback = $hit.FullName }
+            }
+        }
     }
-    return $null
+    return $fallback
 }
 
 function Prompt-IsoFileDialog {
@@ -256,17 +287,20 @@ try {
         }
 
         if ([System.IO.Path]::GetExtension($chosenIso).ToLowerInvariant() -eq ".xbe") {
-            $srcDir = Split-Path -Parent $chosenIso
-            Write-Info "Copying extracted game files from $srcDir -> game\ ..."
-            New-Item -ItemType Directory -Force -Path (Join-Path $RepoRoot "game") | Out-Null
-            Copy-Item (Join-Path $srcDir "*") (Join-Path $RepoRoot "game") -Recurse -Force
+            $srcDir = [System.IO.Path]::GetFullPath((Split-Path -Parent $chosenIso)).TrimEnd('\')
+            $dstDir = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot "game")).TrimEnd('\')
+            if ($srcDir -ine $dstDir) {
+                Write-Info "Copying extracted game files from $srcDir -> game\ ..."
+                New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+                Copy-Item (Join-Path $srcDir "*") $dstDir -Recurse -Force
+            }
             if (-not (Test-Path $xbePath)) {
-                Write-Err "default.xbe was not found after copying from $srcDir."
+                Write-Err "default.xbe was not found in game\."
                 exit 1
             }
             $tid = Get-XbeTitleId $py $xbePath
-            $gameFiles = (Get-ChildItem (Join-Path $RepoRoot "game") -File).Count
-            Write-Ok "Copied $gameFiles files into game\ (Title ID: $tid)"
+            $gameFiles = (Get-ChildItem $dstDir -File).Count
+            Write-Ok "Ready: $gameFiles files in game\ (Title ID: $tid)"
         } else {
             Write-Info "Extracting Xbox ISO -> game\ (this takes ~10-30 seconds; original ISO is untouched)..."
             $env:PYTHONPATH = Join-Path $RepoRoot "third_party\xboxrecomp"

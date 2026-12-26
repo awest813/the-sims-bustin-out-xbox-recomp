@@ -809,15 +809,15 @@ static LRESULT CALLBACK launcher_wndproc(HWND hwnd, UINT msg, WPARAM wParam, LPA
             return 0;
         }
         case ID_BTN_SAVE: {
-            char msg[MAX_PATH + 64];
+            char save_msg[MAX_PATH + 64];
             save_ui_to_cfg(ls);
             if (launcher_config_save(ls->cfg)) {
-                snprintf(msg, sizeof(msg), "Settings saved to:\n%s", ls->cfg->config_path);
+                snprintf(save_msg, sizeof(save_msg), "Settings saved to:\n%s", ls->cfg->config_path);
                 SetDlgItemTextA(hwnd, ID_LBL_EXTRACT, "Settings saved.");
-                MessageBoxA(hwnd, msg, "The Sims: Bustin' Out Launcher", MB_ICONINFORMATION);
+                MessageBoxA(hwnd, save_msg, "The Sims: Bustin' Out Launcher", MB_ICONINFORMATION);
             } else {
-                snprintf(msg, sizeof(msg), "Failed to write settings to:\n%s", ls->cfg->config_path);
-                MessageBoxA(hwnd, msg, "Save Settings", MB_ICONERROR);
+                snprintf(save_msg, sizeof(save_msg), "Failed to write settings to:\n%s", ls->cfg->config_path);
+                MessageBoxA(hwnd, save_msg, "Save Settings", MB_ICONERROR);
             }
             return 0;
         }
