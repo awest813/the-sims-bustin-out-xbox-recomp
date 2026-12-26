@@ -21,6 +21,7 @@ param(
     [switch]$SkipLaunch,
     [switch]$ForceRecomp,
     [switch]$ForceBuild,
+    [switch]$CreateShortcut,
     [switch]$NoPrompt
 )
 
@@ -235,9 +236,47 @@ try {
     }
 
     if ($missing.Count -gt 0) {
-        Write-Host ""
-        Write-Err "Please install the missing prerequisite(s) above, then re-run setup.bat."
-        exit 1
+        $winget = Get-Command winget -ErrorAction SilentlyContinue
+        if ($winget -and -not $CheckOnly -and -not $NoPrompt) {
+            Write-Host ""
+            $auto = Read-Host "  Install missing prerequisite(s) automatically via winget now? [Y/n]"
+            if (-not $auto -or $auto -match "^[Yy]") {
+                if ($missing -contains "Python 3.10+") {
+                    Write-Info "Installing Python 3.12 via winget..."
+                    & winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+                }
+                if ($missing -contains "CMake 3.20+") {
+                    Write-Info "Installing CMake via winget..."
+                    & winget install -e --id Kitware.CMake --accept-package-agreements --accept-source-agreements
+                }
+                if ($missing -contains "Visual Studio C++ Build Tools") {
+                    Write-Info "Installing Visual Studio 2022 C++ Build Tools via winget (this may take several minutes)..."
+                    & winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive" --accept-package-agreements --accept-source-agreements
+                }
+                # Refresh PATH from Machine + User registry so newly installed tools are visible immediately
+                $machPath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
+                $userPath = [System.Environment]::GetEnvironmentVariable("Path", "User")
+                $env:Path = "$machPath;$userPath"
+
+                $missing = @()
+                $py = Find-Python; if (-not $py) { $missing += "Python 3.10+" }
+                $vs = Find-VisualStudio; if (-not $vs) { $missing += "Visual Studio C++ Build Tools" }
+                $cmake = Find-CMake $vs; if (-not $cmake) { $missing += "CMake 3.20+" }
+                if ($py -and $missing.Count -eq 0) {
+                    Invoke-Py $py @("-c", "import capstone") 2>$null
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Info "Installing Python 'capstone' package..."
+                        Invoke-Py $py @("-m", "pip", "install", "--quiet", "capstone")
+                        if ($LASTEXITCODE -ne 0) { $missing += "Python capstone" }
+                    }
+                }
+            }
+        }
+        if ($missing.Count -gt 0) {
+            Write-Host ""
+            Write-Err "Missing prerequisite(s): $($missing -join ', '). Install them and re-run setup.bat."
+            exit 1
+        }
     }
 
     if ($CheckOnly) {
@@ -371,6 +410,30 @@ try {
     Write-Host "  Setup Complete! Double-click play.bat anytime to launch the game." -ForegroundColor White
     Write-Host "======================================================================" -ForegroundColor Green
     Write-Host ""
+
+    # ── Optional Desktop Shortcut ────────────────────────────────────────────
+    $wantShortcut = $CreateShortcut
+    if (-not $wantShortcut -and -not $NoPrompt) {
+        $scAns = Read-Host "  Create a Desktop shortcut (with Plumbob icon)? [y/N]"
+        if ($scAns -match "^[Yy]") { $wantShortcut = $true }
+    }
+    if ($wantShortcut) {
+        try {
+            $desktop = [Environment]::GetFolderPath("Desktop")
+            $lnkPath = Join-Path $desktop "The Sims - Bustin' Out.lnk"
+            $wsh = New-Object -ComObject WScript.Shell
+            $sc = $wsh.CreateShortcut($lnkPath)
+            $sc.TargetPath = $exePath
+            $sc.WorkingDirectory = $RepoRoot
+            $icoPath = Join-Path $RepoRoot "assets\plumbob.ico"
+            if (Test-Path $icoPath) { $sc.IconLocation = "$icoPath,0" }
+            $sc.Description = "The Sims: Bustin' Out (Native Windows x64 Recompilation)"
+            $sc.Save()
+            Write-Ok "Created Desktop shortcut: $lnkPath"
+        } catch {
+            Write-Warn "Could not create Desktop shortcut: $_"
+        }
+    }
 
     if (-not $SkipLaunch -and -not $NoPrompt) {
         $launch = Read-Host "  Launch The Sims: Bustin' Out Launcher now? [Y/n]"

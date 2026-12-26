@@ -907,6 +907,7 @@ int launcher_ui_show(HINSTANCE hInst, LauncherConfig *cfg,
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc   = launcher_wndproc;
     wc.hInstance     = hInst;
+    wc.hIcon         = LoadIconA(hInst, MAKEINTRESOURCEA(101));
     wc.hCursor       = LoadCursorA(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     wc.lpszClassName = "SimsBustinOutLauncherWnd";
@@ -1077,7 +1078,8 @@ int launcher_ui_show(HINSTANCE hInst, LauncherConfig *cfg,
               "  Speed / Rotate (LT / RT)    Q / E                        LT / RT\r\n"
               "  Black / White Buttons       1 / 2                        LB / RB\r\n"
               "  Pause / Buy / Build / Save  Enter (Start) / Backspace    Start / Back\r\n"
-              "  Toggle Fullscreen           Alt + Enter  or  F11         --",
+              "  Toggle Fullscreen           Alt + Enter  or  F11         --\r\n"
+              "  Toggle FPS in Title Bar     F2                           --",
               WS_CHILD | ES_MULTILINE | ES_READONLY | WS_VSCROLL, WS_EX_CLIENTEDGE,
               42, 280, 596, 174, ID_EDT_CONTROLS, ls.fnt_mono);
 

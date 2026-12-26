@@ -1,5 +1,8 @@
 # The Sims: Bustin' Out (USA) — Native Windows x64 Static Recompilation
 
+[![Windows CI](https://github.com/awest813/the-sims-bustin-out-xbox-recomp/actions/workflows/ci.yml/badge.svg)](https://github.com/awest813/the-sims-bustin-out-xbox-recomp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 A native Windows x64 static recompilation port of **The Sims: Bustin' Out (USA)** (Original Xbox, Title ID `0x45410043`, XDK `1.0.5558`), built with [`xboxrecomp`](third_party/xboxrecomp).
 
 > **Note:** No copyrighted game assets are included. Supply your own legally dumped Original Xbox ISO (`.iso` / `.xiso.iso`) or extracted disc files.
@@ -15,9 +18,9 @@ No command-line knowledge needed:
    ```
    *(Already have Visual Studio 2019/2022 with C++ and Python 3.10+? Skip straight to step 2.)*
 2. **Download or clone this repository**, then **double-click `setup.bat`**:
-   - Automatically verifies Python, CMake, and Visual Studio C++, and installs `capstone` via `pip` if missing.
+   - Automatically verifies Python, CMake, and Visual Studio C++ (offering one-click `winget` installation if anything is missing) and installs `capstone` via `pip`.
    - Auto-detects a nearby Xbox `.iso` / `.xiso.iso` or opens a **Windows File Explorer picker** so you can select your legally dumped *The Sims: Bustin' Out (USA)* disc image or an already-extracted `default.xbe` (supports both raw XISO and Redump images — your original files are never modified).
-   - Automatically extracts the ISO into `game/`, statically recompiles `default.xbe` into `src/recomp/gen/`, and compiles the native Release executable (`build\Release\sims_bustin_out_recomp.exe`).
+   - Automatically extracts the ISO into `game/`, statically recompiles `default.xbe` into `src/recomp/gen/`, compiles the native Release executable (`build\Release\sims_bustin_out_recomp.exe`), and optionally creates a Desktop shortcut with the Plumbob icon.
    - Offers to launch the game immediately when finished!
 3. **Play anytime**: Double-click **`play.bat`** (if you haven't run setup yet, `play.bat` will offer to run `setup.bat` for you).
 
@@ -51,7 +54,8 @@ Launching **`play.bat`** (or `build\Release\sims_bustin_out_recomp.exe`) opens t
 | Left / Right Trigger | `Q` / `E` | LT / RT |
 | Black / White Buttons | `1` / `2` | LB / RB |
 | Start / Back | `Enter` / `Backspace` | Start / Back |
-| Toggle Fullscreen | `Alt + Enter` or `F11` | — |
+| Toggle Fullscreen | `Alt + Enter` or `F11` (auto-hides cursor) | — |
+| Toggle Live FPS in Title Bar | `F2` | — |
 
 ## Key Features & Verified Status
 
@@ -112,7 +116,9 @@ cmake --build build --config Release --parallel
 | `src/nv2a_vsh_hlsl.c/.h` | GPU-side 128-bit NV2A vertex shader microcode → HLSL (`vs_4_0`) translator |
 | `src/launcher_ui.c/.h`, `src/launcher_config.c/.h` | Native Win32 3-tab Launcher, Settings UI, and `sims_launcher.ini` persistence |
 | `src/xiso_extract.c/.h` | Read-only Original Xbox XISO / Redump ISO inspector & extractor |
-| `setup.bat`, `scripts/setup.ps1` | 1-click interactive setup wizard (prereq check, ISO picker/extractor, recomp, Release build) |
+| `src/sims_bustin_out.rc`, `assets/plumbob.ico` | Multi-resolution emerald Plumbob app icon and Windows `VERSIONINFO` resource |
+| `setup.bat`, `scripts/setup.ps1` | 1-click interactive setup wizard (prereq check/winget install, ISO picker/extractor, recomp, build, Desktop shortcut) |
+| `.github/workflows/ci.yml` | Windows CI workflow (vendored `xboxrecomp` `ctest`, `/W4 /WX` static analysis, resource & script checks) |
 | `scripts/recomp.ps1` | Standalone helper script to lift `game/default.xbe` into `src/recomp/gen/` |
 | `third_party/xboxrecomp/` | Vendored MIT-licensed `xboxrecomp` runtime & Python recompilation toolkit |
 

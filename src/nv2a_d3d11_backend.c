@@ -463,6 +463,11 @@ static int  s_cull_mode;       /* 0 = off (matches CPU rasterizer), 1 = projecte
 static int  s_aspect_stretch;  /* 0 = 4:3 pillarbox, 1 = stretch to fill */
 static int  s_vsync = 1;       /* 1 = present sync interval 1, 0 = unlocked */
 static int  s_fullscreen;
+static int  s_cursor_hidden;
+static int  s_show_fps;
+static ULONGLONG s_fps_last_ms;
+static uint32_t  s_fps_frames;
+static uint64_t  s_fps_draw_ticks;
 static RECT s_saved_rect;
 static LONG s_saved_style;
 
@@ -683,6 +688,18 @@ static void unpack_argb_f4(uint32_t c, float out[4])
     out[3] = (float)((c >> 24) & 0xFFu) / 255.0f;
 }
 
+static void set_cursor_hidden(int hide)
+{
+    if (s_headless) return;
+    if (hide && !s_cursor_hidden) {
+        ShowCursor(FALSE);
+        s_cursor_hidden = 1;
+    } else if (!hide && s_cursor_hidden) {
+        ShowCursor(TRUE);
+        s_cursor_hidden = 0;
+    }
+}
+
 static void toggle_fullscreen(HWND hwnd)
 {
     if (!hwnd || s_headless) return;
@@ -698,6 +715,7 @@ static void toggle_fullscreen(HWND hwnd)
                          mi.rcMonitor.bottom - mi.rcMonitor.top,
                          SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
             s_fullscreen = 1;
+            set_cursor_hidden(1);
         }
     } else {
         SetWindowLongA(hwnd, GWL_STYLE, s_saved_style);
@@ -707,6 +725,7 @@ static void toggle_fullscreen(HWND hwnd)
                      s_saved_rect.bottom - s_saved_rect.top,
                      SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
         s_fullscreen = 0;
+        set_cursor_hidden(0);
     }
 }
 
@@ -735,12 +754,22 @@ static LRESULT CALLBACK d3d11_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
         toggle_fullscreen(h);
         return 0;
     }
+    if (m == WM_KEYDOWN && w == VK_F2 && !(l & (1 << 30))) {
+        s_show_fps = !s_show_fps;
+        s_fps_last_ms = GetTickCount64();
+        s_fps_frames = 0;
+        s_fps_draw_ticks = 0;
+        if (!s_show_fps)
+            SetWindowTextA(h, "The Sims: Bustin' Out");
+        return 0;
+    }
     if (m == WM_SYSKEYDOWN && w == VK_RETURN)
         return 0;
 
     switch (m) {
     case WM_CLOSE:
     case WM_DESTROY:
+        set_cursor_hidden(0);
         PostQuitMessage(0);
         ExitProcess(0);
         return 0;
@@ -750,7 +779,12 @@ static LRESULT CALLBACK d3d11_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
             if (nw > 0 && nh > 0) resize_swapchain(nw, nh);
         }
         return 0;
+    case WM_SETFOCUS:
+        if (s_fullscreen)
+            set_cursor_hidden(1);
+        return 0;
     case WM_KILLFOCUS:
+        set_cursor_hidden(0);
         for (int k = 0; k < 256; k++)
             xbox_InputKeySet(k, 0);
         return 0;
@@ -836,10 +870,17 @@ static int d3d11_ensure_init(void)
     wc.style         = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc   = d3d11_wndproc;
     wc.hInstance     = GetModuleHandleA(NULL);
+    wc.hIcon         = LoadIconA(wc.hInstance, MAKEINTRESOURCEA(101));
     wc.hCursor       = LoadCursorA(NULL, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     wc.lpszClassName = "SimsBustinOutD3D11";
     RegisterClassA(&wc);
+
+    {
+        const char *sf = getenv("RECOMP_SHOW_FPS");
+        s_show_fps = (sf && *sf && atoi(sf) != 0) ? 1 : 0;
+        s_fps_last_ms = GetTickCount64();
+    }
 
     rc.left = 0; rc.top = 0; rc.right = (LONG)s_win_w; rc.bottom = (LONG)s_win_h;
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
@@ -856,7 +897,7 @@ static int d3d11_ensure_init(void)
             if (wx < work.left) wx = work.left;
             if (wy < work.top)  wy = work.top;
         }
-        s_hwnd = CreateWindowA(wc.lpszClassName, "The Sims: Bustin' Out (D3D11)",
+        s_hwnd = CreateWindowA(wc.lpszClassName, "The Sims: Bustin' Out",
                                WS_OVERLAPPEDWINDOW,
                                wx, wy, ww_px, wh_px,
                                NULL, NULL, wc.hInstance, NULL);
@@ -2477,6 +2518,29 @@ static void d3d11_flip(void)
 
     s_frame_seq++;
     s_stat_flips++;
+    if (s_show_fps && !s_headless && s_hwnd) {
+        ULONGLONG now_ms = GetTickCount64();
+        s_fps_frames++;
+        if (now_ms >= s_fps_last_ms + 500ULL) {
+            double dt_s = (double)(now_ms - s_fps_last_ms) / 1000.0;
+            double fps  = (dt_s > 0.0) ? ((double)s_fps_frames / dt_s) : 0.0;
+            double gpu_ms = 0.0;
+            char title[128];
+            if (!s_qpc_freq.QuadPart)
+                QueryPerformanceFrequency(&s_qpc_freq);
+            if (s_qpc_freq.QuadPart && s_fps_frames > 0 && s_stat_draw_ticks >= s_fps_draw_ticks) {
+                gpu_ms = ((double)(s_stat_draw_ticks - s_fps_draw_ticks) * 1000.0
+                          / (double)s_qpc_freq.QuadPart) / (double)s_fps_frames;
+            }
+            snprintf(title, sizeof(title),
+                     "The Sims: Bustin' Out  |  %.1f FPS  |  GPU %.2f ms/f  |  D3D11",
+                     fps, gpu_ms);
+            SetWindowTextA(s_hwnd, title);
+            s_fps_last_ms    = now_ms;
+            s_fps_frames     = 0;
+            s_fps_draw_ticks = s_stat_draw_ticks;
+        }
+    }
     if (s_inspect_mode > 0) {
         if (s_inspect_active == 1) s_inspect_active = 2; /* done after 1 full frame */
         else if (s_inspect_active == 0 && s_frame_draws >= (uint32_t)s_inspect_mode) {
@@ -2515,6 +2579,7 @@ static void d3d11_flip(void)
                     (unsigned long long)s_stat_multitex);
         }
         s_stat_draw_ticks  = 0;
+        s_fps_draw_ticks   = 0;
         s_stat_tex_ticks   = 0;
         s_stat_flush_ticks = 0;
         s_stat_draws       = 0;

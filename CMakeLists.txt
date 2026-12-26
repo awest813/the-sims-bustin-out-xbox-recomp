@@ -58,6 +58,9 @@ set(GAME_SOURCES
     src/launcher_config.c
     src/launcher_ui.c
 )
+if(WIN32)
+    list(APPEND GAME_SOURCES src/sims_bustin_out.rc)
+endif()
 
 # The recomp pipeline also generates a dispatch header and function declarations.
 # These are included by the generated .c files:
