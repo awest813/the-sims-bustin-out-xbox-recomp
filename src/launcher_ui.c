@@ -1052,19 +1052,19 @@ int launcher_ui_show(HINSTANCE hInst, LauncherConfig *cfg,
 
     /* ── Tab 2: Audio & Controls ── */
     make_ctrl(ls.hwnd, "BUTTON", "Audio, Input && Startup",
-              WS_CHILD | BS_GROUPBOX, 0, 28, 132, 624, 114, ID_GRP_AUDIO_IN, ls.fnt_bold);
+              WS_CHILD | BS_GROUPBOX, 0, 28, 130, 624, 106, ID_GRP_AUDIO_IN, ls.fnt_bold);
     make_ctrl(ls.hwnd, "BUTTON", "Enable Xbox MCPX Audio (XAudio2 48 kHz Stereo)",
               WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-              44, 158, 420, 22, ID_CHK_AUDIO, ls.fnt_ui);
+              44, 152, 420, 22, ID_CHK_AUDIO, ls.fnt_ui);
     make_ctrl(ls.hwnd, "BUTTON", "Enable Keyboard Controls alongside XInput Gamepad",
               WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-              44, 184, 420, 22, ID_CHK_KEYBOARD, ls.fnt_ui);
+              44, 178, 420, 22, ID_CHK_KEYBOARD, ls.fnt_ui);
     make_ctrl(ls.hwnd, "BUTTON", "Skip launcher on future launches (hold Shift or pass --launcher to reopen)",
               WS_CHILD | WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-              44, 210, 560, 22, ID_CHK_SKIP, ls.fnt_ui);
+              44, 204, 560, 22, ID_CHK_SKIP, ls.fnt_ui);
 
     make_ctrl(ls.hwnd, "BUTTON", "Controls Quick Reference (XInput Gamepad + Keyboard)",
-              WS_CHILD | BS_GROUPBOX, 0, 28, 256, 624, 212, ID_GRP_CONTROLS, ls.fnt_bold);
+              WS_CHILD | BS_GROUPBOX, 0, 28, 244, 624, 232, ID_GRP_CONTROLS, ls.fnt_bold);
     make_ctrl(ls.hwnd, "EDIT",
               "  Action / Xbox Control       Keyboard Binding             Gamepad (XInput)\r\n"
               "  ----------------------------------------------------------------------------\r\n"
@@ -1080,8 +1080,8 @@ int launcher_ui_show(HINSTANCE hInst, LauncherConfig *cfg,
               "  Pause / Buy / Build / Save  Enter (Start) / Backspace    Start / Back\r\n"
               "  Toggle Fullscreen           Alt + Enter  or  F11         --\r\n"
               "  Toggle FPS in Title Bar     F2                           --",
-              WS_CHILD | ES_MULTILINE | ES_READONLY | WS_VSCROLL, WS_EX_CLIENTEDGE,
-              42, 280, 596, 174, ID_EDT_CONTROLS, ls.fnt_mono);
+              WS_CHILD | ES_MULTILINE | ES_READONLY, WS_EX_CLIENTEDGE,
+              42, 264, 596, 204, ID_EDT_CONTROLS, ls.fnt_mono);
 
     /* ── Bottom Action Bar ── */
     make_ctrl(ls.hwnd, "BUTTON", "Reset Defaults",

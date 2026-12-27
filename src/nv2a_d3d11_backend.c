@@ -945,6 +945,7 @@ static int d3d11_ensure_init(void)
         }
     }
     if (FAILED(hr)) {
+        set_cursor_hidden(0);
         fprintf(stderr, "[D3D11] D3D11CreateDeviceAndSwapChain failed: 0x%08X\n", (unsigned)hr);
         return 0;
     }

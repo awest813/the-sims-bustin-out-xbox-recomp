@@ -13,12 +13,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Visual Studio 2022 environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+        uses: actions/checkout@v5
 
       - name: Build vendored xboxrecomp runtime & run ctest
         shell: pwsh
@@ -27,21 +22,14 @@ jobs:
           cmake --build build_rt --config Release --parallel
           ctest --test-dir build_rt -C Release --output-on-failure
 
-      - name: Static analysis (/W4 /WX) on all hand-written port C sources
-        shell: cmd
+      - name: Static analysis (/W4 /WX) & Win32 resource compile
+        shell: pwsh
         run: |
-          cl /nologo /W4 /WX /Zs /std:c11 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
-            /Isrc /Ithird_party\xboxrecomp\include /Ithird_party\xboxrecomp\src ^
-            /Ithird_party\xboxrecomp\src\kernel /Ithird_party\xboxrecomp\src\d3d ^
-            /Ithird_party\xboxrecomp\src\audio /Ithird_party\xboxrecomp\src\input ^
-            /Ithird_party\xboxrecomp\src\nv2a /Ithird_party\xboxrecomp\src\video ^
-            /Ithird_party\xboxrecomp\src\apu /Ithird_party\xboxrecomp\src\usb ^
-            src\main.c src\recomp_manual.c src\nv2a_d3d11_backend.c src\nv2a_vsh_hlsl.c ^
-            src\xiso_extract.c src\launcher_config.c src\launcher_ui.c
-
-      - name: Compile Win32 icon & version resource
-        shell: cmd
-        run: rc /nologo /fo build_rt\sims_bustin_out.res src\sims_bustin_out.rc
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "`"$vcvars`" >nul && cl /nologo /W4 /WX /Zs /std:c11 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Isrc /Ithird_party\xboxrecomp\include /Ithird_party\xboxrecomp\src /Ithird_party\xboxrecomp\src\kernel /Ithird_party\xboxrecomp\src\d3d /Ithird_party\xboxrecomp\src\audio /Ithird_party\xboxrecomp\src\input /Ithird_party\xboxrecomp\src\nv2a /Ithird_party\xboxrecomp\src\video /Ithird_party\xboxrecomp\src\apu /Ithird_party\xboxrecomp\src\usb src\main.c src\recomp_manual.c src\nv2a_d3d11_backend.c src\nv2a_vsh_hlsl.c src\xiso_extract.c src\launcher_config.c src\launcher_ui.c && rc /nologo /fo build_rt\sims_bustin_out.res src\sims_bustin_out.rc"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Validate PowerShell setup & recomp scripts (AST check)
         shell: pwsh
