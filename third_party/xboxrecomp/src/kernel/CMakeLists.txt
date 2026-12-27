@@ -59,6 +59,14 @@ if(MSVC)
     target_compile_definitions(xbox_kernel PRIVATE _CRT_SECURE_NO_WARNINGS)
 else()
     target_compile_options(xbox_kernel PRIVATE -Wall -Wextra -Wno-unused-parameter -O2)
+    # Enable -O3 auto-vectorization on the hot CPU rasterizer, combiner, and
+    # vertex shader interpreter used on Linux and macOS.
+    set_source_files_properties(
+        nv2a_pb_exec.c
+        nv2a_vsh_interp.c
+        nv2a_combiner.c
+        PROPERTIES COMPILE_OPTIONS "-O3"
+    )
 endif()
 
 # The trapped-MMIO dispatch (xbox_VehMmioFault, xbox_PosixMmioFault) routes

@@ -46,6 +46,8 @@
 #include <time.h>
 
 #include "video_player.h"
+#include "pvideo_scanout.h"
+#include "../nv2a/nv2a_mmio_hook.h"
 #include "keyboard_sdl.h"     /* src/input: keys into the pad stand-in */
 #include "xinput_xbox.h"
 
@@ -82,6 +84,114 @@ static volatile uint32_t s_aa_sy = 1;         /* 2 for 2x2 FSAA (1280x960) */
 /* Counted at the flip, read once a second for the title bar. */
 static uint64_t s_flips;
 static uint32_t s_frame_draws;
+
+/* Last PVIDEO YUY2 overlay frame (kept after bank consume, matching Win32). */
+static uint8_t  *s_pvideo_source;
+static size_t    s_pvideo_bytes;
+static unsigned  s_pvideo_bank;
+static uint32_t  s_pvideo_regs[0x1000 / 4];
+
+/* Composite any active NV2A PVIDEO YUY2 video overlay onto a 32-bit XRGB
+ * presentation buffer (converting 16-bit R5G6B5 when needed). Returns a
+ * pointer to the composited buffer (and sets *out_pitch, *out_bpp = 4) when
+ * an overlay was drawn, or NULL if no PVIDEO overlay is active. */
+static const uint8_t *sdl_apply_pvideo(const uint8_t *px, uint32_t w, uint32_t h,
+                                       uint32_t bpp, uint32_t pitch,
+                                       uint32_t **scratch, size_t *scratch_cap,
+                                       uint32_t *out_pitch, uint32_t *out_bpp)
+{
+    uint32_t regs[0x1000 / 4];
+    unsigned bank;
+    int presented = 0;
+    int active = 0;
+
+    if (!nv2a_hook_pvideo_snapshot(regs))
+        return NULL;
+    if ((regs[NV_PVIDEO_STOP / 4] & 1u) ||
+        (s_pvideo_source &&
+         regs[(NV_PVIDEO_SIZE_IN + s_pvideo_bank * 4) / 4] == UINT32_MAX)) {
+        free(s_pvideo_source);
+        s_pvideo_source = NULL;
+        if (regs[NV_PVIDEO_STOP / 4] & 1u)
+            return NULL;
+    }
+
+    for (bank = 0; bank < 2; ++bank) {
+        if (regs[NV_PVIDEO_BUFFER / 4] & (1u << (bank * 4u))) {
+            active = 1;
+            break;
+        }
+    }
+    if (!active && !s_pvideo_source)
+        return NULL;
+
+    {
+        size_t need = (size_t)w * (size_t)h * sizeof(uint32_t);
+        uint32_t y, x;
+        if (*scratch_cap < need) {
+            uint32_t *nb = (uint32_t *)realloc(*scratch, need);
+            if (!nb)
+                return NULL;
+            *scratch = nb;
+            *scratch_cap = need;
+        }
+        if (bpp == 4) {
+            for (y = 0; y < h; y++)
+                memcpy(*scratch + (size_t)y * w, px + (size_t)y * pitch, (size_t)w * 4u);
+        } else {
+            for (y = 0; y < h; y++) {
+                const uint16_t *row = (const uint16_t *)(px + (size_t)y * pitch);
+                uint32_t *dst = *scratch + (size_t)y * w;
+                for (x = 0; x < w; x++) {
+                    uint16_t p = row[x];
+                    uint32_t r = ((uint32_t)((p >> 11) & 0x1Fu) * 255u) / 31u;
+                    uint32_t g = ((uint32_t)((p >>  5) & 0x3Fu) * 255u) / 63u;
+                    uint32_t b = ((uint32_t)( p        & 0x1Fu) * 255u) / 31u;
+                    dst[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+    }
+
+    for (bank = 0; bank < 2; ++bank) {
+        uint64_t physical = (uint64_t)regs[(NV_PVIDEO_BASE + bank * 4) / 4] +
+                            regs[(NV_PVIDEO_OFFSET + bank * 4) / 4];
+        unsigned pv_pitch = regs[(NV_PVIDEO_FORMAT + bank * 4) / 4] & NV_PVIDEO_FORMAT_PITCH;
+        unsigned pv_h = (regs[(NV_PVIDEO_SIZE_IN + bank * 4) / 4] >> 16) & 0x7ff;
+        uint64_t bytes = (uint64_t)pv_pitch * pv_h;
+        uint8_t *snapshot;
+
+        if (!(regs[NV_PVIDEO_BUFFER / 4] & (1u << (bank * 4u)))) continue;
+        if (!bytes || physical + bytes > 0x04000000u) continue;
+        snapshot = (uint8_t *)malloc((size_t)bytes);
+        if (!snapshot) continue;
+        memcpy(snapshot,
+               (const void *)((uintptr_t)(0x80000000u + (uint32_t)physical) +
+                              (uintptr_t)xbox_GetMemoryOffset()),
+               (size_t)bytes);
+        if (!pvideo_scanout(regs, snapshot, (size_t)bytes, *scratch, w, h, bank)) {
+            free(snapshot);
+            continue;
+        }
+        free(s_pvideo_source);
+        s_pvideo_source = snapshot;
+        s_pvideo_bytes = (size_t)bytes;
+        s_pvideo_bank = bank;
+        memcpy(s_pvideo_regs, regs, sizeof(s_pvideo_regs));
+        presented = 1;
+        nv2a_hook_pvideo_consume(bank);
+    }
+    if (!presented && s_pvideo_source) {
+        if (pvideo_scanout(s_pvideo_regs, s_pvideo_source, s_pvideo_bytes,
+                           *scratch, w, h, s_pvideo_bank))
+            presented = 1;
+    }
+    if (!presented)
+        return NULL;
+    *out_pitch = w * 4u;
+    *out_bpp = 4u;
+    return (const uint8_t *)(*scratch);
+}
 
 static uint64_t now_ms(void)
 {
@@ -333,6 +443,8 @@ int xbox_HostWindowMain(int (*guest_main)(void))
     SDL_Window *win;
     SDL_Renderer *ren;
     SDL_Texture *tex = NULL;
+    uint32_t *pvideo_scratch = NULL;
+    size_t pvideo_scratch_cap = 0;
     uint32_t tex_w = 0, tex_h = 0, tex_bpp = 0;
     uint64_t shown_seq = 0, t_title = 0, flips_title = 0;
     const char *e;
@@ -451,7 +563,25 @@ int xbox_HostWindowMain(int (*guest_main)(void))
         if (SDL_WaitEventTimeout(&ev, shown_seq ? 100 : 16)) {
             do {
                 /* Intercept host window hotkeys BEFORE forwarding to guest pad,
-                 * so Alt+Enter doesn't trigger Start and F2/F11 stay host-only. */
+                 * so Alt+Enter doesn't trigger Start and F2/F11/Cmd+Q stay host-only. */
+#if defined(__APPLE__)
+                if (ev.type == SDL_KEYDOWN && !ev.key.repeat
+                    && (ev.key.keysym.mod & KMOD_GUI)
+                    && ev.key.keysym.sym == SDLK_q) {
+                    quit = 1;
+                    continue;
+                }
+                if (ev.type == SDL_KEYDOWN && !ev.key.repeat
+                    && (ev.key.keysym.mod & KMOD_GUI)
+                    && (ev.key.keysym.mod & KMOD_CTRL)
+                    && ev.key.keysym.sym == SDLK_f) {
+                    is_fs = !is_fs;
+                    SDL_SetWindowFullscreen(win, is_fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+                    SDL_ShowCursor(is_fs ? SDL_DISABLE : SDL_ENABLE);
+                    dirty = 1;
+                    continue;
+                }
+#endif
                 if (ev.type == SDL_KEYDOWN && !ev.key.repeat
                     && (ev.key.keysym.sym == SDLK_F11
                         || (ev.key.keysym.sym == SDLK_RETURN
@@ -516,6 +646,16 @@ int xbox_HostWindowMain(int (*guest_main)(void))
                 px = (const uint8_t *)((uintptr_t)s_fb_va + xbox_GetMemoryOffset());
         }
         if (px) {
+            uint32_t pv_pitch = pitch, pv_bpp = bpp;
+            const uint8_t *pv_px = sdl_apply_pvideo(px, w, h, bpp, pitch,
+                                                    &pvideo_scratch,
+                                                    &pvideo_scratch_cap,
+                                                    &pv_pitch, &pv_bpp);
+            if (pv_px) {
+                px = pv_px;
+                pitch = pv_pitch;
+                bpp = pv_bpp;
+            }
             if (!tex || w != tex_w || h != tex_h || bpp != tex_bpp) {
                 if (tex)
                     SDL_DestroyTexture(tex);
@@ -571,6 +711,9 @@ int xbox_HostWindowMain(int (*guest_main)(void))
      * the game controllers, so with one open SDL stays up and exit()
      * reclaims it. The main-pump flag stays set, so those threads do not
      * start calling SDL_GameControllerUpdate while SDL goes down. */
+    free(pvideo_scratch);
+    free(s_pvideo_source);
+    s_pvideo_source = NULL;
     SDL_EnableScreenSaver();
     SDL_ShowCursor(SDL_ENABLE);
     if (tex)

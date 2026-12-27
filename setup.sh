@@ -13,6 +13,7 @@ FORCE_RECOMP=0
 FORCE_BUILD=0
 NO_PROMPT=0
 INSTALL_DESKTOP=0
+INSTALL_APP=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -23,6 +24,7 @@ while [[ $# -gt 0 ]]; do
         --force-build)     FORCE_BUILD=1; shift ;;
         --no-prompt)       NO_PROMPT=1; shift ;;
         --install-desktop) INSTALL_DESKTOP=1; shift ;;
+        --install-app)     INSTALL_APP=1; shift ;;
         -h|--help)
             echo "Usage: ./setup.sh [options]"
             echo "  --iso <path>       Path to Original Xbox .iso/.xiso or extracted default.xbe"
@@ -30,6 +32,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --force-recomp     Re-run static recompilation even if src/recomp/gen exists"
             echo "  --force-build      Force a fresh Release build"
             echo "  --install-desktop  Install a Linux application menu entry + Plumbob icon (~/.local/share)"
+            echo "  --install-app      Create a double-clickable macOS 'The Sims Bustin' Out.app' bundle"
             echo "  --skip-launch      Do not prompt to launch after building"
             echo "  --no-prompt        Non-interactive mode"
             exit 0
@@ -106,25 +109,60 @@ EOF
     ok "Installed Linux desktop shortcut: $desktop_file"
 }
 
+install_macos_app_bundle() {
+    local app_dir="$REPO_ROOT/The Sims Bustin' Out.app"
+    mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
+    cat > "$app_dir/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>The Sims: Bustin' Out</string>
+    <key>CFBundleDisplayName</key>
+    <string>The Sims: Bustin' Out</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.xboxrecomp.the-sims-bustin-out</string>
+    <key>CFBundleVersion</key>
+    <string>1.0.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleExecutable</key>
+    <string>sims-launcher</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+    cat > "$app_dir/Contents/MacOS/sims-launcher" <<EOF
+#!/usr/bin/env bash
+exec "$REPO_ROOT/play.sh" "\$@"
+EOF
+    chmod +x "$app_dir/Contents/MacOS/sims-launcher"
+    ok "Created macOS app bundle: $app_dir"
+}
+
 print_install_hint() {
     echo ""
     if [[ "$PLATFORM" == "macOS" ]]; then
         echo "  Install prerequisites with Homebrew:"
-        echo "    brew install cmake ninja pkg-config sdl2 libepoxy python@3.12"
+        echo "    brew install cmake ninja pkg-config sdl2 libepoxy openssl@3 python@3.12"
     elif command -v apt-get >/dev/null 2>&1; then
         echo "  Install prerequisites on Debian / Ubuntu / Mint:"
-        echo "    sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build pkg-config libsdl2-dev libepoxy-dev python3 python3-venv python3-pip"
+        echo "    sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build pkg-config libsdl2-dev libepoxy-dev libssl-dev python3 python3-venv python3-pip"
     elif command -v dnf >/dev/null 2>&1; then
         echo "  Install prerequisites on Fedora / Nobara:"
-        echo "    sudo dnf install -y gcc cmake ninja-build pkgconf-pkg-config SDL2-devel libepoxy-devel python3 python3-pip"
+        echo "    sudo dnf install -y gcc cmake ninja-build pkgconf-pkg-config SDL2-devel libepoxy-devel openssl-devel python3 python3-pip"
     elif command -v pacman >/dev/null 2>&1; then
         echo "  Install prerequisites on Arch / SteamOS:"
-        echo "    sudo pacman -S --needed base-devel cmake ninja pkgconf sdl2 libepoxy python python-pip"
+        echo "    sudo pacman -S --needed base-devel cmake ninja pkgconf sdl2 libepoxy openssl python python-pip"
     elif command -v zypper >/dev/null 2>&1; then
         echo "  Install prerequisites on openSUSE:"
-        echo "    sudo zypper install -y gcc cmake ninja pkg-config libSDL2-devel libepoxy-devel python3 python3-pip"
+        echo "    sudo zypper install -y gcc cmake ninja pkg-config libSDL2-devel libepoxy-devel libopenssl-devel python3 python3-pip"
     else
-        echo "  Install: C compiler (gcc/clang), cmake >= 3.20, pkg-config, SDL2, libepoxy, python3 >= 3.10"
+        echo "  Install: C compiler (gcc/clang), cmake >= 3.20, pkg-config, SDL2, libepoxy, OpenSSL (libcrypto), python3 >= 3.10"
     fi
 }
 
@@ -168,6 +206,22 @@ if command -v pkg-config >/dev/null 2>&1; then
     else
         err "libepoxy development package (epoxy) not found via pkg-config."
         MISSING+=("libepoxy")
+    fi
+    OPENSSL_HINT_DIR=""
+    if pkg-config --exists libcrypto; then
+        ok "OpenSSL found: $(pkg-config --modversion libcrypto)"
+    elif [[ "$PLATFORM" == "macOS" ]] && command -v brew >/dev/null 2>&1 && [[ -d "$(brew --prefix openssl@3 2>/dev/null || true)" ]]; then
+        OPENSSL_HINT_DIR="$(brew --prefix openssl@3)"
+        ok "OpenSSL found via Homebrew: $OPENSSL_HINT_DIR"
+    elif [[ "$PLATFORM" == "macOS" ]] && [[ -d "/opt/homebrew/opt/openssl@3" ]]; then
+        OPENSSL_HINT_DIR="/opt/homebrew/opt/openssl@3"
+        ok "OpenSSL found: $OPENSSL_HINT_DIR"
+    elif [[ "$PLATFORM" == "macOS" ]] && [[ -d "/usr/local/opt/openssl@3" ]]; then
+        OPENSSL_HINT_DIR="/usr/local/opt/openssl@3"
+        ok "OpenSSL found: $OPENSSL_HINT_DIR"
+    else
+        err "OpenSSL development headers (libcrypto / libssl-dev) not found."
+        MISSING+=("openssl")
     fi
 else
     err "pkg-config not found."
@@ -403,6 +457,9 @@ else
     if command -v ccache >/dev/null 2>&1; then
         CMAKE_ARGS+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache)
     fi
+    if [[ -n "${OPENSSL_HINT_DIR:-}" ]]; then
+        CMAKE_ARGS+=("-DOPENSSL_ROOT_DIR=$OPENSSL_HINT_DIR")
+    fi
     cmake "${CMAKE_ARGS[@]}"
     cmake --build build --parallel "$NPROC"
     ok "Build succeeded: build/sims_bustin_out_recomp"
@@ -410,6 +467,8 @@ fi
 
 if [[ "$PLATFORM" == "Linux" && "$INSTALL_DESKTOP" -eq 1 ]]; then
     install_linux_desktop_entry
+elif [[ "$PLATFORM" == "macOS" && "$INSTALL_APP" -eq 1 ]]; then
+    install_macos_app_bundle
 fi
 
 echo ""
@@ -417,6 +476,8 @@ echo "======================================================================"
 echo "  Setup Complete! Run ./play.sh anytime to launch the game."
 if [[ "$PLATFORM" == "Linux" && "$INSTALL_DESKTOP" -eq 0 ]]; then
     echo "  Tip: Run ./setup.sh --install-desktop to add an app menu icon."
+elif [[ "$PLATFORM" == "macOS" && "$INSTALL_APP" -eq 0 ]]; then
+    echo "  Tip: Run ./setup.sh --install-app to create a Finder .app bundle."
 fi
 echo "======================================================================"
 echo ""

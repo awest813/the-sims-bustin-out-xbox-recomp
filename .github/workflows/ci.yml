@@ -23,13 +23,13 @@ jobs:
           cmake --build build_rt --config Release --parallel
           ctest --test-dir build_rt -C Release --output-on-failure
 
-      - name: Static analysis (/W4 /WX) & Win32 resource compile
+      - name: Static analysis (/W4 /WX), Win32 resource compile & port unit tests
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
           $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
-          cmd /c "`"$vcvars`" >nul && cl /nologo /W4 /WX /Zs /std:c11 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Isrc /Ithird_party\xboxrecomp\include /Ithird_party\xboxrecomp\src /Ithird_party\xboxrecomp\src\kernel /Ithird_party\xboxrecomp\src\d3d /Ithird_party\xboxrecomp\src\audio /Ithird_party\xboxrecomp\src\input /Ithird_party\xboxrecomp\src\nv2a /Ithird_party\xboxrecomp\src\video /Ithird_party\xboxrecomp\src\apu /Ithird_party\xboxrecomp\src\usb src\main.c src\recomp_manual.c src\nv2a_d3d11_backend.c src\nv2a_vsh_hlsl.c src\xiso_extract.c src\launcher_config.c src\launcher_ui.c && rc /nologo /fo build_rt\sims_bustin_out.res src\sims_bustin_out.rc"
+          cmd /c "`"$vcvars`" >nul && cl /nologo /W4 /WX /Zs /std:c11 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Isrc /Ithird_party\xboxrecomp\include /Ithird_party\xboxrecomp\src /Ithird_party\xboxrecomp\src\kernel /Ithird_party\xboxrecomp\src\d3d /Ithird_party\xboxrecomp\src\audio /Ithird_party\xboxrecomp\src\input /Ithird_party\xboxrecomp\src\nv2a /Ithird_party\xboxrecomp\src\video /Ithird_party\xboxrecomp\src\apu /Ithird_party\xboxrecomp\src\usb src\main.c src\recomp_manual.c src\nv2a_d3d11_backend.c src\nv2a_vsh_hlsl.c src\xiso_extract.c src\launcher_config.c src\launcher_ui.c && rc /nologo /fo build_rt\sims_bustin_out.res src\sims_bustin_out.rc && cl /nologo /W4 /WX /std:c11 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Isrc /Ithird_party\xboxrecomp\src\video /Ithird_party\xboxrecomp\src\nv2a tests\test_port.c src\xiso_extract.c src\launcher_config.c /Fe:build_rt\test_port.exe && build_rt\test_port.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Validate PowerShell setup & recomp scripts (AST check)
@@ -53,10 +53,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Install SDL2 & libepoxy dependencies
+      - name: Install SDL2, libepoxy & OpenSSL dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsdl2-dev libepoxy-dev pkg-config
+          sudo apt-get install -y libsdl2-dev libepoxy-dev libssl-dev pkg-config
 
       - name: Build vendored xboxrecomp runtime & run ctest
         run: |
@@ -99,6 +99,10 @@ jobs:
           ./build_full/sims_bustin_out_recomp --launcher
           ./build_full/sims_bustin_out_recomp --config /tmp/ci_test.ini --60fps --fullscreen --stretch --mute --write-config --launcher
           test -f /tmp/ci_test.ini
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 \
+            -Isrc -Ithird_party/xboxrecomp/src/video -Ithird_party/xboxrecomp/src/nv2a \
+            tests/test_port.c src/xiso_extract.c src/launcher_config.c -o /tmp/test_port
+          /tmp/test_port
 
       - name: Validate Linux/macOS shell scripts
         run: |
@@ -115,8 +119,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Install SDL2 & libepoxy via Homebrew
-        run: brew install sdl2 libepoxy pkg-config
+      - name: Install SDL2, libepoxy & OpenSSL via Homebrew
+        run: brew install sdl2 libepoxy openssl@3 pkg-config
 
       - name: Build vendored xboxrecomp runtime & run ctest
         run: |
@@ -159,6 +163,10 @@ jobs:
           ./build_full/sims_bustin_out_recomp --launcher
           ./build_full/sims_bustin_out_recomp --config /tmp/ci_test.ini --60fps --fullscreen --stretch --mute --write-config --launcher
           test -f /tmp/ci_test.ini
+          clang -std=c11 -O2 -Wall -Wextra -Werror \
+            -Isrc -Ithird_party/xboxrecomp/src/video -Ithird_party/xboxrecomp/src/nv2a \
+            tests/test_port.c src/xiso_extract.c src/launcher_config.c -o /tmp/test_port
+          /tmp/test_port
 
       - name: Validate Linux/macOS shell scripts
         run: |

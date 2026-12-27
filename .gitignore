@@ -58,3 +58,4 @@ sims_launcher.ini
 # OS
 Thumbs.db
 .DS_Store
+*.app/
