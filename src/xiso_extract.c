@@ -2,6 +2,9 @@
  * Native Xbox XISO (XDVDFS) Inspector & Extractor (Windows, Linux, macOS)
  */
 #if !defined(_WIN32)
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -128,6 +131,27 @@ static int xfile_mkdir_one(const char *path)
     return (errno == EEXIST) ? 1 : 0;
 }
 #endif
+
+static void xiso_join_path(char *dst, size_t dst_sz, const char *a, char sep, const char *b)
+{
+    size_t la, lb, pos = 0;
+    if (!dst || dst_sz == 0) return;
+    la = a ? strlen(a) : 0;
+    if (la >= dst_sz) la = dst_sz - 1;
+    if (la > 0) {
+        memcpy(dst, a, la);
+        pos = la;
+    }
+    if (pos + 1 < dst_sz)
+        dst[pos++] = sep;
+    lb = b ? strlen(b) : 0;
+    if (pos + lb >= dst_sz) lb = dst_sz - 1 - pos;
+    if (lb > 0) {
+        memcpy(dst + pos, b, lb);
+        pos += lb;
+    }
+    dst[pos] = '\0';
+}
 
 static uint16_t rd_u16(const uint8_t *p)
 {
@@ -315,7 +339,7 @@ static void walk_node(WalkCtx *ctx, const uint8_t *table, uint32_t table_size,
         memcpy(name, table + off + 14, nlen);
         name[nlen] = '\0';
         if (rel_path && *rel_path)
-            snprintf(child_rel, sizeof(child_rel), "%s%c%s", rel_path, XISO_SEP, name);
+            xiso_join_path(child_rel, sizeof(child_rel), rel_path, XISO_SEP, name);
         else
             snprintf(child_rel, sizeof(child_rel), "%s", name);
 
@@ -323,7 +347,7 @@ static void walk_node(WalkCtx *ctx, const uint8_t *table, uint32_t table_size,
             if (ctx->info) ctx->info->dir_count++;
             if (ctx->do_extract) {
                 char full_dir[MAX_PATH * 2];
-                snprintf(full_dir, sizeof(full_dir), "%s%c%s", ctx->out_root, XISO_SEP, child_rel);
+                xiso_join_path(full_dir, sizeof(full_dir), ctx->out_root, XISO_SEP, child_rel);
                 ensure_dirs_recursive(full_dir);
             }
             if (size > 0 && depth < 32)
@@ -355,7 +379,7 @@ static void walk_node(WalkCtx *ctx, const uint8_t *table, uint32_t table_size,
                     uint64_t rem = size;
                     uint64_t cur = data_off;
 
-                    snprintf(full_path, sizeof(full_path), "%s%c%s", ctx->out_root, XISO_SEP, child_rel);
+                    xiso_join_path(full_path, sizeof(full_path), ctx->out_root, XISO_SEP, child_rel);
                     if (ctx->progress_cb) {
                         ctx->progress_cb(ctx->files_done, ctx->files_total,
                                          ctx->bytes_done, ctx->bytes_total,
@@ -600,7 +624,7 @@ static uint32_t count_files_in_dir(const char *dir)
             if (de->d_name[0] == '.' && (de->d_name[1] == '\0'
                 || (de->d_name[1] == '.' && de->d_name[2] == '\0')))
                 continue;
-            snprintf(full, sizeof(full), "%s/%s", dir, de->d_name);
+            xiso_join_path(full, sizeof(full), dir, '/', de->d_name);
             if (stat(full, &st) == 0 && S_ISREG(st.st_mode))
                 fcnt++;
         }

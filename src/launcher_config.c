@@ -3,6 +3,9 @@
  * Cross-platform (Windows, Linux, macOS)
  */
 #if !defined(_WIN32)
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -26,12 +29,46 @@
 #define CFG_SEP '/'
 #endif
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "launcher_config.h"
 #include "xiso_extract.h"
+
+static void copy_str(char *dst, size_t dst_sz, const char *src)
+{
+    size_t n;
+    if (!dst || dst_sz == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    n = strlen(src);
+    if (n >= dst_sz) n = dst_sz - 1;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static void join_path(char *dst, size_t dst_sz, const char *a, char sep, const char *b)
+{
+    size_t la, lb, pos = 0;
+    if (!dst || dst_sz == 0) return;
+    la = a ? strlen(a) : 0;
+    if (la >= dst_sz) la = dst_sz - 1;
+    if (la > 0) {
+        memcpy(dst, a, la);
+        pos = la;
+    }
+    if (pos + 1 < dst_sz) {
+        dst[pos++] = sep;
+    }
+    lb = b ? strlen(b) : 0;
+    if (pos + lb >= dst_sz) lb = dst_sz - 1 - pos;
+    if (lb > 0) {
+        memcpy(dst + pos, b, lb);
+        pos += lb;
+    }
+    dst[pos] = '\0';
+}
 
 static int dir_exists(const char *path)
 {
@@ -204,20 +241,20 @@ static int find_xbox_iso_in_dir(const char *dir, char *out, size_t out_sz, int *
         if (dp) {
             struct dirent *de;
             while ((de = readdir(dp)) != NULL) {
-                char cand[MAX_PATH];
+                char cand[MAX_PATH * 2];
                 struct stat st;
                 XisoInfo info;
                 if (!has_iso_ext(de->d_name)) continue;
-                snprintf(cand, sizeof(cand), "%s/%s", dir, de->d_name);
+                join_path(cand, sizeof(cand), dir, '/', de->d_name);
                 if (stat(cand, &st) == 0 && S_ISREG(st.st_mode) && xiso_inspect(cand, &info)) {
                     if (info.title_id_matches) {
-                        snprintf(out, out_sz, "%s", cand);
+                        copy_str(out, out_sz, cand);
                         if (out_exact_match) *out_exact_match = 1;
                         closedir(dp);
                         return 1;
                     }
                     if (!fallback[0])
-                        snprintf(fallback, sizeof(fallback), "%s", cand);
+                        copy_str(fallback, sizeof(fallback), cand);
                 }
             }
             closedir(dp);
@@ -322,12 +359,12 @@ void launcher_config_defaults(LauncherConfig *cfg, const char *override_ini_path
     detect_base_dir(base, sizeof(base));
 
     if (override_ini_path && *override_ini_path)
-        snprintf(cfg->config_path, sizeof(cfg->config_path), "%s", override_ini_path);
+        copy_str(cfg->config_path, sizeof(cfg->config_path), override_ini_path);
     else
-        snprintf(cfg->config_path, sizeof(cfg->config_path), "%s%csims_launcher.ini", base, CFG_SEP);
+        join_path(cfg->config_path, sizeof(cfg->config_path), base, CFG_SEP, "sims_launcher.ini");
 
-    snprintf(cfg->game_dir, sizeof(cfg->game_dir), "%s%cgame", base, CFG_SEP);
-    snprintf(cfg->save_dir, sizeof(cfg->save_dir), "%s%csaves", base, CFG_SEP);
+    join_path(cfg->game_dir, sizeof(cfg->game_dir), base, CFG_SEP, "game");
+    join_path(cfg->save_dir, sizeof(cfg->save_dir), base, CFG_SEP, "saves");
     detect_nearby_iso(base, cfg->iso_path, sizeof(cfg->iso_path));
 
     cfg->win_width       = 1280;
@@ -373,7 +410,7 @@ static void posix_load_ini(LauncherConfig *cfg, const char *ini_path)
             char *rb = strchr(line, ']');
             if (rb) {
                 *rb = '\0';
-                snprintf(sec, sizeof(sec), "%s", line + 1);
+                copy_str(sec, sizeof(sec), line + 1);
                 trim_ws(sec);
             }
             continue;
@@ -385,9 +422,9 @@ static void posix_load_ini(LauncherConfig *cfg, const char *ini_path)
         trim_ws(k); trim_ws(v);
 
         if (strcasecmp(sec, "Paths") == 0) {
-            if (strcasecmp(k, "game_dir") == 0 && v[0]) snprintf(cfg->game_dir, sizeof(cfg->game_dir), "%s", v);
-            else if (strcasecmp(k, "iso_path") == 0 && v[0]) snprintf(cfg->iso_path, sizeof(cfg->iso_path), "%s", v);
-            else if (strcasecmp(k, "save_dir") == 0 && v[0]) snprintf(cfg->save_dir, sizeof(cfg->save_dir), "%s", v);
+            if (strcasecmp(k, "game_dir") == 0 && v[0]) copy_str(cfg->game_dir, sizeof(cfg->game_dir), v);
+            else if (strcasecmp(k, "iso_path") == 0 && v[0]) copy_str(cfg->iso_path, sizeof(cfg->iso_path), v);
+            else if (strcasecmp(k, "save_dir") == 0 && v[0]) copy_str(cfg->save_dir, sizeof(cfg->save_dir), v);
         } else if (strcasecmp(sec, "Display") == 0) {
             if (strcasecmp(k, "width") == 0) cfg->win_width = atoi(v);
             else if (strcasecmp(k, "height") == 0) cfg->win_height = atoi(v);
