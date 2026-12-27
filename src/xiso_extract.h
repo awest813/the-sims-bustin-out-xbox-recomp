@@ -50,6 +50,10 @@ int xiso_extract_all(const char *iso_path, const char *out_dir,
                      volatile long *cancel_flag,
                      char *err_buf, size_t err_buf_sz);
 
+/* Locate default.xbe inside game_dir (case-insensitive on POSIX filesystems).
+ * Writes full path to out_path and returns 1 if found, 0 otherwise. */
+int xiso_find_default_xbe(const char *game_dir, char *out_path, size_t out_sz);
+
 /* Validate an extracted game directory (checks default.xbe, Title ID, and data/). */
 int xiso_validate_game_dir(const char *game_dir, GameDirInfo *out_info);
 

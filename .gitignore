@@ -32,10 +32,11 @@ x64/
 src/recomp/gen/
 analysis/
 
-# Python caches
+# Python caches & local setup venv
 __pycache__/
 *.pyc
 *.pyo
+.venv/
 
 # Game files, user saves, and local launcher config
 game/

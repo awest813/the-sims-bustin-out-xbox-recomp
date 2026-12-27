@@ -40,7 +40,8 @@
 #endif
 #include <windows.h>
 #else
-#include <pthread.h>              /* the raster worker pool */
+#include <pthread.h>              /* the raster and VSH worker pools */
+#include <sched.h>
 #include <unistd.h>               /* sysconf(_SC_NPROCESSORS_ONLN) */
 #endif
 /* The swizzle decoder the D3D8 layer already uses -- one implementation of
@@ -3658,6 +3659,106 @@ static void vsh_pool_ensure_init(void)
         if (h) CloseHandle(h);
     }
 }
+#else
+#define VSH_POOL_MAX 7
+static int             s_vpool_inited;
+static int             s_vpool_n;          /* number of helper threads */
+static pthread_mutex_t s_vpool_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  s_vpool_cv = PTHREAD_COND_INITIALIZER;
+static uint32_t        s_vpool_gen;
+static int             s_vpool_done;
+static int             s_vpool_sleeping;
+static uint32_t        s_vjob_u;
+static uint32_t        s_vjob_mask;
+static int             s_vjob_fast;
+static float           s_vjob_su, s_vjob_sv;
+static float           s_vjob_su1, s_vjob_sv1;
+
+static inline void vsh_cpu_relax(void)
+{
+#if defined(__x86_64__) || defined(__i386__)
+    __asm__ __volatile__("pause" ::: "memory");
+#elif defined(__aarch64__)
+    __asm__ __volatile__("yield" ::: "memory");
+#else
+    sched_yield();
+#endif
+}
+
+static void *vsh_pool_worker(void *arg)
+{
+    int id = (int)(intptr_t)arg; /* 1..s_vpool_n */
+    uint32_t last_gen = 0;
+
+    for (;;) {
+        uint32_t g = __atomic_load_n(&s_vpool_gen, __ATOMIC_ACQUIRE);
+        if (g == last_gen) {
+            int spin;
+            for (spin = 0; spin < 8000; spin++) {
+                vsh_cpu_relax();
+                g = __atomic_load_n(&s_vpool_gen, __ATOMIC_ACQUIRE);
+                if (g != last_gen) break;
+            }
+            if (g == last_gen) {
+                pthread_mutex_lock(&s_vpool_mu);
+                __atomic_add_fetch(&s_vpool_sleeping, 1, __ATOMIC_SEQ_CST);
+                while ((g = __atomic_load_n(&s_vpool_gen, __ATOMIC_SEQ_CST)) == last_gen)
+                    pthread_cond_wait(&s_vpool_cv, &s_vpool_mu);
+                __atomic_sub_fetch(&s_vpool_sleeping, 1, __ATOMIC_SEQ_CST);
+                pthread_mutex_unlock(&s_vpool_mu);
+            }
+        }
+        last_gen = g;
+        {
+            uint32_t total = (uint32_t)(s_vpool_n + 1);
+            uint32_t u = s_vjob_u;
+            uint32_t start = (uint32_t)(((uint64_t)u * (uint64_t)id) / total);
+            uint32_t end   = (uint32_t)(((uint64_t)u * (uint64_t)(id + 1)) / total);
+            if (start < end) {
+                if (s_vjob_fast)
+                    vsh_transform_range_fast(start, end, s_vjob_mask,
+                                             s_vjob_su, s_vjob_sv,
+                                             s_vjob_su1, s_vjob_sv1);
+                else
+                    vsh_transform_range(start, end, s_vjob_mask);
+            }
+        }
+        __atomic_add_fetch(&s_vpool_done, 1, __ATOMIC_RELEASE);
+    }
+    return NULL;
+}
+
+static void vsh_pool_ensure_init(void)
+{
+    int i, n;
+    long cpus;
+    const char *e;
+    if (s_vpool_inited) return;
+    s_vpool_inited = 1;
+    cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    n = (cpus > 1) ? (int)cpus : 1;
+    if (n > VSH_POOL_MAX + 1) n = VSH_POOL_MAX + 1;
+    e = getenv("RECOMP_VSH_THREADS");
+    if (e && *e) {
+        int v = atoi(e);
+        if (v >= 1 && v <= VSH_POOL_MAX + 1) n = v;
+    }
+    s_vpool_n = n - 1;
+    if (s_vpool_n <= 0) return;
+    {
+        int started = 0;
+        for (i = 1; i <= s_vpool_n; i++) {
+            pthread_t th;
+            if (pthread_create(&th, NULL, vsh_pool_worker, (void *)(intptr_t)i) == 0) {
+                pthread_detach(th);
+                started++;
+            } else {
+                break;
+            }
+        }
+        s_vpool_n = started;
+    }
+}
 #endif
 
 static void raster_batch_program(void)
@@ -3850,6 +3951,37 @@ static void raster_batch_program(void)
                     s_vpool_ev_set = 0;
                     ResetEvent(s_vpool_ev);
                 }
+                goto vsh_done;
+            }
+        }
+#else
+        if (u >= 24 && nv2a_vsh_prepare_mt()) {
+            vsh_pool_ensure_init();
+            if (s_vpool_n > 0) {
+                uint32_t total = (uint32_t)(s_vpool_n + 1);
+                uint32_t end0  = u / total;
+                s_vjob_u    = u;
+                s_vjob_mask = in_mask;
+                s_vjob_fast = fast_be;
+                s_vjob_su   = su;
+                s_vjob_sv   = sv;
+                s_vjob_su1  = su1;
+                s_vjob_sv1  = sv1;
+                __atomic_store_n(&s_vpool_done, 0, __ATOMIC_RELEASE);
+                __atomic_add_fetch(&s_vpool_gen, 1, __ATOMIC_SEQ_CST);
+                if (__atomic_load_n(&s_vpool_sleeping, __ATOMIC_SEQ_CST) > 0) {
+                    pthread_mutex_lock(&s_vpool_mu);
+                    pthread_cond_broadcast(&s_vpool_cv);
+                    pthread_mutex_unlock(&s_vpool_mu);
+                }
+                if (end0 > 0) {
+                    if (fast_be)
+                        vsh_transform_range_fast(0, end0, in_mask, su, sv, su1, sv1);
+                    else
+                        vsh_transform_range(0, end0, in_mask);
+                }
+                while (__atomic_load_n(&s_vpool_done, __ATOMIC_ACQUIRE) < s_vpool_n)
+                    vsh_cpu_relax();
                 goto vsh_done;
             }
         }

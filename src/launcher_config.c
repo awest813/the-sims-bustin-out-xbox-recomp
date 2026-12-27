@@ -138,6 +138,14 @@ static void get_exe_dir(char *out, size_t out_sz)
     }
 }
 
+static int has_game_xbe(const char *root_dir)
+{
+    char gdir[MAX_PATH * 2];
+    char xbe[MAX_PATH * 2];
+    join_path(gdir, sizeof(gdir), root_dir, CFG_SEP, "game");
+    return xiso_find_default_xbe(gdir, xbe, sizeof(xbe));
+}
+
 /* Determine a sensible project root:
  * If running from build/Release/ or build/ and parent has game/default.xbe or
  * CMakeLists.txt, use that project root; otherwise use the exe's directory. */
@@ -150,28 +158,25 @@ static void detect_base_dir(char *out, size_t out_sz)
     get_exe_dir(exe_dir, sizeof(exe_dir));
 
     /* 1) Executable directory itself already has game/default.xbe or sims_launcher.ini */
-    snprintf(probe, sizeof(probe), "%s%cgame%cdefault.xbe", exe_dir, CFG_SEP, CFG_SEP);
-    if (file_exists(probe)) { snprintf(out, out_sz, "%s", exe_dir); return; }
+    if (has_game_xbe(exe_dir)) { copy_str(out, out_sz, exe_dir); return; }
     snprintf(probe, sizeof(probe), "%s%csims_launcher.ini", exe_dir, CFG_SEP);
-    if (file_exists(probe)) { snprintf(out, out_sz, "%s", exe_dir); return; }
+    if (file_exists(probe)) { copy_str(out, out_sz, exe_dir); return; }
 
     /* 2) Check 1 level up (typical POSIX build/ layout) */
-    snprintf(cand, sizeof(cand), "%s", exe_dir);
+    copy_str(cand, sizeof(cand), exe_dir);
     path_parent(cand);
     if (cand[0]) {
-        snprintf(probe, sizeof(probe), "%s%cgame%cdefault.xbe", cand, CFG_SEP, CFG_SEP);
-        if (file_exists(probe)) { snprintf(out, out_sz, "%s", cand); return; }
+        if (has_game_xbe(cand)) { copy_str(out, out_sz, cand); return; }
         snprintf(probe, sizeof(probe), "%s%cCMakeLists.txt", cand, CFG_SEP);
-        if (file_exists(probe)) { snprintf(out, out_sz, "%s", cand); return; }
+        if (file_exists(probe)) { copy_str(out, out_sz, cand); return; }
     }
 
     /* 3) Check 2 levels up (typical MSVC build\Release\ layout) */
     path_parent(cand);
     if (cand[0]) {
-        snprintf(probe, sizeof(probe), "%s%cgame%cdefault.xbe", cand, CFG_SEP, CFG_SEP);
-        if (file_exists(probe)) { snprintf(out, out_sz, "%s", cand); return; }
+        if (has_game_xbe(cand)) { copy_str(out, out_sz, cand); return; }
         snprintf(probe, sizeof(probe), "%s%cCMakeLists.txt", cand, CFG_SEP);
-        if (file_exists(probe)) { snprintf(out, out_sz, "%s", cand); return; }
+        if (file_exists(probe)) { copy_str(out, out_sz, cand); return; }
     }
 
     /* 4) Current working directory if it has game/default.xbe */
@@ -181,11 +186,10 @@ static void detect_base_dir(char *out, size_t out_sz)
     if (getcwd(cand, sizeof(cand)) != NULL)
 #endif
     {
-        snprintf(probe, sizeof(probe), "%s%cgame%cdefault.xbe", cand, CFG_SEP, CFG_SEP);
-        if (file_exists(probe)) { snprintf(out, out_sz, "%s", cand); return; }
+        if (has_game_xbe(cand)) { copy_str(out, out_sz, cand); return; }
     }
 
-    snprintf(out, out_sz, "%s", exe_dir);
+    copy_str(out, out_sz, exe_dir);
 }
 
 #ifndef _WIN32

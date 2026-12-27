@@ -634,6 +634,47 @@ static uint32_t count_files_in_dir(const char *dir)
     return fcnt;
 }
 
+int xiso_find_default_xbe(const char *game_dir, char *out_path, size_t out_sz)
+{
+    if (!game_dir || !*game_dir || !out_path || out_sz == 0)
+        return 0;
+    out_path[0] = '\0';
+#ifdef _WIN32
+    xiso_join_path(out_path, out_sz, game_dir, '\\', "default.xbe");
+    {
+        DWORD a = GetFileAttributesA(out_path);
+        return (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
+    }
+#else
+    xiso_join_path(out_path, out_sz, game_dir, '/', "default.xbe");
+    {
+        struct stat st;
+        if (stat(out_path, &st) == 0 && S_ISREG(st.st_mode))
+            return 1;
+    }
+    /* On case-sensitive Linux filesystems (ext4/btrfs/xfs), match Default.xbe / DEFAULT.XBE */
+    {
+        DIR *dp = opendir(game_dir);
+        if (dp) {
+            struct dirent *de;
+            while ((de = readdir(dp)) != NULL) {
+                if (xiso_strcasecmp(de->d_name, "default.xbe") == 0) {
+                    struct stat st;
+                    xiso_join_path(out_path, out_sz, game_dir, '/', de->d_name);
+                    if (stat(out_path, &st) == 0 && S_ISREG(st.st_mode)) {
+                        closedir(dp);
+                        return 1;
+                    }
+                }
+            }
+            closedir(dp);
+        }
+    }
+    xiso_join_path(out_path, out_sz, game_dir, '/', "default.xbe");
+    return 0;
+#endif
+}
+
 int xiso_validate_game_dir(const char *game_dir, GameDirInfo *out_info)
 {
     char xbe_path[MAX_PATH * 2];
@@ -647,7 +688,11 @@ int xiso_validate_game_dir(const char *game_dir, GameDirInfo *out_info)
         return 0;
     }
 
-    snprintf(xbe_path, sizeof(xbe_path), "%s%cdefault.xbe", game_dir, XISO_SEP);
+    if (!xiso_find_default_xbe(game_dir, xbe_path, sizeof(xbe_path))) {
+        snprintf(out_info->status, sizeof(out_info->status),
+                 "Missing default.xbe in folder. Pick an ISO to extract or browse to extracted files.");
+        return 0;
+    }
     hf = xfile_open_read(xbe_path, 0);
     if (hf == XISO_INVALID_FILE) {
         snprintf(out_info->status, sizeof(out_info->status),

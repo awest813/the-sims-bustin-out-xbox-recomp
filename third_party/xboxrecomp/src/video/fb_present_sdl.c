@@ -280,6 +280,54 @@ static int env_on(const char *name)
     return e && *e && *e != '0';
 }
 
+/* Generate an emerald Plumbob 32x32 RGBA window icon so Linux/macOS panels,
+ * docks, and Alt-Tab switchers show the Sims icon without external files. */
+static void set_plumbob_window_icon(SDL_Window *win)
+{
+    uint32_t px[32 * 32];
+    int y, x;
+    SDL_Surface *surf;
+
+    if (!win) return;
+    memset(px, 0, sizeof(px));
+    for (y = 0; y < 32; y++) {
+        float ny = ((float)y + 0.5f - 16.0f) / 14.5f;
+        float ay = ny < 0.0f ? -ny : ny;
+        float half_w = (1.0f - ay) * 0.62f;
+        if (half_w <= 0.0f) continue;
+        for (x = 0; x < 32; x++) {
+            float nx = ((float)x + 0.5f - 16.0f) / 14.5f;
+            float ax = nx < 0.0f ? -nx : nx;
+            if (ax <= half_w) {
+                /* 4-facet emerald shading matching assets/plumbob.ico */
+                uint8_t r, g, b;
+                if (ax > half_w - 0.08f) {
+                    r = 12; g = 92; b = 36;
+                } else if (ny < 0.0f && nx < 0.0f) {
+                    r = 140; g = 255; b = 152;
+                } else if (ny < 0.0f) {
+                    r = 56; g = 224; b = 88;
+                } else if (nx < 0.0f) {
+                    r = 34; g = 188; b = 64;
+                } else {
+                    r = 18; g = 132; b = 46;
+                }
+                px[y * 32 + x] = ((uint32_t)255u << 24)
+                               | ((uint32_t)r << 16)
+                               | ((uint32_t)g << 8)
+                               | (uint32_t)b;
+            }
+        }
+    }
+    surf = SDL_CreateRGBSurfaceFrom(px, 32, 32, 32, 32 * 4,
+                                    0x00FF0000u, 0x0000FF00u,
+                                    0x000000FFu, 0xFF000000u);
+    if (surf) {
+        SDL_SetWindowIcon(win, surf);
+        SDL_FreeSurface(surf);
+    }
+}
+
 int xbox_HostWindowMain(int (*guest_main)(void))
 {
     SDL_Window *win;
@@ -288,7 +336,8 @@ int xbox_HostWindowMain(int (*guest_main)(void))
     uint32_t tex_w = 0, tex_h = 0, tex_bpp = 0;
     uint64_t shown_seq = 0, t_title = 0, flips_title = 0;
     const char *e;
-    int vsync, scale, win_w, win_h, is_fs = 0, quit = 0, guest_done = 0, dirty = 1;
+    int vsync, stretch, show_fps, scale, win_w, win_h;
+    int is_fs = 0, quit = 0, guest_done = 0, dirty = 1;
 
     /* Ctrl-C and SIGTERM keep their default meaning; SDL would turn them
      * into an SDL_QUIT that a headless run never reads. Set before the
@@ -298,7 +347,11 @@ int xbox_HostWindowMain(int (*guest_main)(void))
         return guest_main();
 
     e = getenv("RECOMP_PRESENT_VSYNC");
-    vsync = !e || env_on("RECOMP_PRESENT_VSYNC");
+    if (!e || !*e)
+        e = getenv("RECOMP_VSYNC");
+    vsync = !e || (*e != '0');
+    stretch = env_on("RECOMP_ASPECT_STRETCH");
+    show_fps = env_on("RECOMP_SHOW_FPS");
     e = getenv("RECOMP_WINDOW_SCALE");
     scale = e ? atoi(e) : 2;
     if (scale < 1 || scale > 8)
@@ -318,11 +371,13 @@ int xbox_HostWindowMain(int (*guest_main)(void))
     }
 
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0");
     if (SDL_Init(FBWIN_SDL_SUBSYSTEMS) != 0) {
         fprintf(stderr, "  [FBWIN] SDL video unavailable (%s); running headless\n",
                 SDL_GetError());
         return guest_main();
     }
+    SDL_DisableScreenSaver();
     /* Honor the same fullscreen environment setting as the Windows presenter. */
     Uint32 window_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     if (env_on("RECOMP_FULLSCREEN")) {
@@ -332,8 +387,11 @@ int xbox_HostWindowMain(int (*guest_main)(void))
 
     win = SDL_CreateWindow(s_title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                            win_w, win_h, window_flags);
-    if (win && is_fs)
-        SDL_ShowCursor(SDL_DISABLE);
+    if (win) {
+        set_plumbob_window_icon(win);
+        if (is_fs)
+            SDL_ShowCursor(SDL_DISABLE);
+    }
     ren = win ? SDL_CreateRenderer(win, -1,
                                    vsync ? SDL_RENDERER_PRESENTVSYNC : 0)
               : NULL;
@@ -345,13 +403,15 @@ int xbox_HostWindowMain(int (*guest_main)(void))
         SDL_QuitSubSystem(FBWIN_SDL_SUBSYSTEMS);
         return guest_main();
     }
-    SDL_RenderSetLogicalSize(ren, (int)FB_W, (int)FB_H);
+    if (!stretch)
+        SDL_RenderSetLogicalSize(ren, (int)FB_W, (int)FB_H);
     {
         SDL_RendererInfo ri;
         if (SDL_GetRendererInfo(ren, &ri) == 0)
-            fprintf(stderr, "  [FBWIN] framebuffer window open (%ux%u, SDL %s renderer,"
-                    " vsync %s); guest runs on a pthread\n",
-                    FB_W, FB_H, ri.name, vsync ? "on" : "off");
+            fprintf(stderr, "  [FBWIN] framebuffer window open (%dx%d, SDL %s renderer,"
+                    " vsync %s, aspect %s); guest runs on a pthread\n",
+                    win_w, win_h, ri.name, vsync ? "on" : "off",
+                    stretch ? "stretch" : "4:3");
     }
 
     s_guest_done_event = SDL_RegisterEvents(2);
@@ -390,6 +450,28 @@ int xbox_HostWindowMain(int (*guest_main)(void))
          * the loop. */
         if (SDL_WaitEventTimeout(&ev, shown_seq ? 100 : 16)) {
             do {
+                /* Intercept host window hotkeys BEFORE forwarding to guest pad,
+                 * so Alt+Enter doesn't trigger Start and F2/F11 stay host-only. */
+                if (ev.type == SDL_KEYDOWN && !ev.key.repeat
+                    && (ev.key.keysym.sym == SDLK_F11
+                        || (ev.key.keysym.sym == SDLK_RETURN
+                            && (ev.key.keysym.mod & KMOD_ALT)))) {
+                    is_fs = !is_fs;
+                    SDL_SetWindowFullscreen(win, is_fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+                    SDL_ShowCursor(is_fs ? SDL_DISABLE : SDL_ENABLE);
+                    dirty = 1;
+                    continue;
+                }
+                if (ev.type == SDL_KEYDOWN && !ev.key.repeat
+                    && ev.key.keysym.sym == SDLK_F2) {
+                    show_fps = !show_fps;
+                    if (!show_fps)
+                        SDL_SetWindowTitle(win, s_title);
+                    else
+                        t_title = 0; /* refresh title on next iteration */
+                    continue;
+                }
+
                 /* Keys for the pad stand-in, and the window events that
                  * release them; it only reads the event. */
                 xbox_InputSdlEvent(&ev);
@@ -399,15 +481,6 @@ int xbox_HostWindowMain(int (*guest_main)(void))
                     guest_done = 1;
                 else if (ev.type == s_frame_event)
                     __atomic_store_n(&s_wake_pending, 0, __ATOMIC_RELEASE);
-                else if (ev.type == SDL_KEYDOWN && !ev.key.repeat
-                         && (ev.key.keysym.sym == SDLK_F11
-                             || (ev.key.keysym.sym == SDLK_RETURN
-                                 && (ev.key.keysym.mod & KMOD_ALT)))) {
-                    is_fs = !is_fs;
-                    SDL_SetWindowFullscreen(win, is_fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-                    SDL_ShowCursor(is_fs ? SDL_DISABLE : SDL_ENABLE);
-                    dirty = 1;
-                }
                 else if (ev.type == SDL_WINDOWEVENT
                          && (ev.window.event == SDL_WINDOWEVENT_EXPOSED
                              || ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED))
@@ -450,7 +523,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
                                                       : SDL_PIXELFORMAT_RGB565,
                                         SDL_TEXTUREACCESS_STREAMING,
                                         (int)w, (int)h);
-                if (tex && !env_on("RECOMP_ASPECT_STRETCH"))
+                if (tex && !stretch)
                     SDL_RenderSetLogicalSize(ren, (int)w, (int)h);
                 tex_w = w;
                 tex_h = h;
@@ -472,12 +545,14 @@ int xbox_HostWindowMain(int (*guest_main)(void))
         now = now_ms();
         if (now - t_title >= 1000) {
             uint64_t f = __atomic_load_n(&s_flips, __ATOMIC_RELAXED);
-            char tb[192];
-            snprintf(tb, sizeof tb, "%s | FPS: %.1f | draws: %u", s_title,
-                     t_title ? (double)(f - flips_title) * 1000.0 / (double)(now - t_title)
-                             : 0.0,
-                     (unsigned)__atomic_load_n(&s_frame_draws, __ATOMIC_RELAXED));
-            SDL_SetWindowTitle(win, tb);
+            if (show_fps) {
+                char tb[192];
+                snprintf(tb, sizeof tb, "%s | %.1f FPS | %u draws", s_title,
+                         t_title ? (double)(f - flips_title) * 1000.0 / (double)(now - t_title)
+                                 : 0.0,
+                         (unsigned)__atomic_load_n(&s_frame_draws, __ATOMIC_RELAXED));
+                SDL_SetWindowTitle(win, tb);
+            }
             t_title = now;
             flips_title = f;
         }
@@ -496,6 +571,8 @@ int xbox_HostWindowMain(int (*guest_main)(void))
      * the game controllers, so with one open SDL stays up and exit()
      * reclaims it. The main-pump flag stays set, so those threads do not
      * start calling SDL_GameControllerUpdate while SDL goes down. */
+    SDL_EnableScreenSaver();
+    SDL_ShowCursor(SDL_ENABLE);
     if (tex)
         SDL_DestroyTexture(tex);
     SDL_DestroyRenderer(ren);

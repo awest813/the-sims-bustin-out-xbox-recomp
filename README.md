@@ -24,20 +24,21 @@ A native **Windows x64**, **Linux (x64 / arm64)**, and **macOS (Apple Silicon / 
    - Offers to launch the game immediately when finished!
 3. **Play anytime**: Double-click **`play.bat`** (if you haven't run setup yet, `play.bat` will offer to run `setup.bat` for you).
 
-### Linux & macOS (Native SDL2 Video/Audio/Gamepad + 1280×960 2×2 FSAA)
+### Linux & macOS (Native SDL2 Video/Audio/Gamepad + Multi-Threaded VSH + 1280×960 2×2 FSAA)
 
 1. **Install prerequisites**:
-   - **Ubuntu / Debian**: `sudo apt-get install -y build-essential cmake pkg-config libsdl2-dev libepoxy-dev python3 python3-pip`
-   - **Fedora**: `sudo dnf install -y gcc cmake pkgconf-pkg-config SDL2-devel libepoxy-devel python3 python3-pip`
-   - **Arch / SteamOS**: `sudo pacman -S --needed base-devel cmake pkgconf sdl2 libepoxy python python-pip`
-   - **macOS (Homebrew)**: `brew install cmake pkg-config sdl2 libepoxy python@3.12`
+   - **Ubuntu / Debian / Mint**: `sudo apt-get install -y build-essential cmake ninja-build pkg-config libsdl2-dev libepoxy-dev python3 python3-venv python3-pip`
+   - **Fedora / Nobara**: `sudo dnf install -y gcc cmake ninja-build pkgconf-pkg-config SDL2-devel libepoxy-devel python3 python3-pip`
+   - **Arch / SteamOS**: `sudo pacman -S --needed base-devel cmake ninja pkgconf sdl2 libepoxy python python-pip`
+   - **openSUSE**: `sudo zypper install -y gcc cmake ninja pkg-config libSDL2-devel libepoxy-devel python3 python3-pip`
+   - **macOS (Homebrew)**: `brew install cmake ninja pkg-config sdl2 libepoxy python@3.12`
 2. **Run one-click setup**:
    ```bash
    chmod +x setup.sh play.sh
-   ./setup.sh
+   ./setup.sh                  # add --install-desktop on Linux for an app menu shortcut + Plumbob icon
    ```
-   - Automatically checks tools, installs `capstone`, detects or prompts (via native macOS Finder / Linux Zenity/KDialog file picker) for your `.iso` / `default.xbe`, extracts into `game/`, lifts `default.xbe` into `src/recomp/gen/`, and compiles `build/sims_bustin_out_recomp` in Release.
-3. **Play anytime**: Run `./play.sh` (configure display, 30/60 FPS, fullscreen, or audio mute in `sims_launcher.ini` or via `RECOMP_*` environment variables).
+   - Automatically checks tools, installs `capstone` cleanly in a local `.venv` (PEP 668 safe), detects or prompts (via native macOS Finder / Linux Zenity/KDialog file picker) for your `.iso` / `default.xbe` (case-insensitive on ext4/btrfs), extracts into `game/`, lifts `default.xbe` into `src/recomp/gen/`, and compiles `build/sims_bustin_out_recomp` in Release (auto-using `ninja` and `ccache` when installed).
+3. **Play anytime**: Run `./play.sh` (supports `--fullscreen`, `--windowed`, `--stretch`, `--60fps`, `--30fps`, `--mute`, `--fps`, `--write-config`, plus in-game `F11`/`Alt+Enter` fullscreen and `F2` live FPS counter, with automatic multi-core pthread vertex shading and an embedded Plumbob window icon).
 
 ### Native Launcher & Settings GUI
 

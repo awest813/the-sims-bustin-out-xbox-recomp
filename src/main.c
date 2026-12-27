@@ -681,7 +681,9 @@ static void posix_fault_handler(int sig, siginfo_t *si, void *uctx)
 
     fprintf(stderr, "[CRASH] Signal %d at fault addr=0x%llX (Xbox VA 0x%08X)\n",
             sig, (unsigned long long)fault_addr,
-            (uint32_t)(fault_addr - (uintptr_t)g_xbox_mem_offset));
+            g_xbox_mem_offset
+                ? (uint32_t)(fault_addr - (uintptr_t)g_xbox_mem_offset)
+                : 0u);
     fprintf(stderr, "  Xbox regs: eax=0x%08X ecx=0x%08X edx=0x%08X esp=0x%08X\n",
             g_eax, g_ecx, g_edx, g_esp);
     fprintf(stderr, "  Xbox regs: ebx=0x%08X esi=0x%08X edi=0x%08X\n",
@@ -787,7 +789,13 @@ static int sims_posix_guest_main(void)
 int main(int argc, char **argv)
 {
     const char *override_ini = NULL;
-    int show_config = 0;
+    int show_config  = 0;
+    int write_config = 0;
+    int opt_fs       = -1;
+    int opt_stretch  = -1;
+    int opt_fps      = -1;
+    int opt_mute     = -1;
+    int opt_show_fps = -1;
     int i;
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -802,12 +810,37 @@ int main(int argc, char **argv)
                    "  --help, -h                     Show this help message and exit\n"
                    "  --play, --no-launcher          Boot directly into the game (default on Linux/macOS)\n"
                    "  --launcher                     Print active sims_launcher.ini settings and exit\n"
+                   "  --write-config                 Save active settings (including CLI flags) to sims_launcher.ini\n"
                    "  --config <path.ini>            Load/save settings from a custom INI path\n"
+                   "  --fullscreen / --windowed      Start in borderless fullscreen or windowed mode\n"
+                   "  --stretch                      Stretch image to fill window (default: 4:3 pillarbox)\n"
+                   "  --60fps / --30fps              Unlock 60 FPS or lock to original 30 FPS\n"
+                   "  --mute                         Mute audio output (keeps APU handshake active)\n"
+                   "  --fps                          Show live FPS & draw count in the window title (F2 toggles)\n"
                    "  --inspect-iso <file.iso>       Inspect an Original Xbox ISO image\n"
-                   "  --extract-iso <iso> <out_dir>  Extract an Original Xbox ISO to <out_dir>\n");
+                   "  --extract-iso <iso> <out_dir>  Extract an Original Xbox ISO to <out_dir>\n\n"
+                   "In-Game Hotkeys:\n"
+                   "  F11 or Alt+Enter               Toggle borderless fullscreen\n"
+                   "  F2                             Toggle live FPS counter in title bar\n");
             return 0;
         } else if (strcmp(a, "--launcher") == 0) {
             show_config = 1;
+        } else if (strcmp(a, "--write-config") == 0) {
+            write_config = 1;
+        } else if (strcmp(a, "--fullscreen") == 0) {
+            opt_fs = 1;
+        } else if (strcmp(a, "--windowed") == 0) {
+            opt_fs = 0;
+        } else if (strcmp(a, "--stretch") == 0) {
+            opt_stretch = 1;
+        } else if (strcmp(a, "--60fps") == 0) {
+            opt_fps = 60;
+        } else if (strcmp(a, "--30fps") == 0) {
+            opt_fps = 30;
+        } else if (strcmp(a, "--mute") == 0) {
+            opt_mute = 1;
+        } else if (strcmp(a, "--fps") == 0) {
+            opt_show_fps = 1;
         } else if (strcmp(a, "--play") == 0 || strcmp(a, "--no-launcher") == 0) {
             /* Default on POSIX */
         } else if (strcmp(a, "--config") == 0 && i + 1 < argc) {
@@ -854,6 +887,19 @@ int main(int argc, char **argv)
             snprintf(s_posix_cfg.save_dir, sizeof(s_posix_cfg.save_dir), "%s", env_save);
     }
 
+    if (opt_fs >= 0)      s_posix_cfg.fullscreen     = opt_fs;
+    if (opt_stretch >= 0) s_posix_cfg.aspect_stretch = opt_stretch;
+    if (opt_fps > 0)      s_posix_cfg.target_fps     = opt_fps;
+    if (opt_mute >= 0)    s_posix_cfg.audio_enable   = opt_mute ? 0 : 1;
+
+    if (write_config) {
+        if (launcher_config_save(&s_posix_cfg))
+            printf("Saved configuration to: %s\n", s_posix_cfg.config_path);
+        else
+            fprintf(stderr, "Failed to save configuration to: %s\n", s_posix_cfg.config_path);
+        if (show_config) return 0;
+    }
+
     if (show_config) {
         GameDirInfo ginfo;
         xiso_validate_game_dir(s_posix_cfg.game_dir, &ginfo);
@@ -872,11 +918,14 @@ int main(int argc, char **argv)
     }
 
     launcher_config_apply_env(&s_posix_cfg);
+    if (opt_show_fps > 0)
+        setenv("RECOMP_SHOW_FPS", "1", 1);
 
-    /* Verified runtime defaults for The Sims: Bustin' Out on Linux & macOS */
+    /* Verified runtime defaults for The Sims: Bustin' Out on Linux & macOS.
+     * RECOMP_VSH_THREADS is left unset when vsh_threads == 0 so nv2a_pb_exec
+     * auto-sizes its pthread VSH pool to the host CPU core count (up to 8). */
     if (!getenv("RECOMP_HEADLESS") && !getenv("RECOMP_FB_DUMP"))
         set_default_env("RECOMP_FB_WINDOW", "1");
-    set_default_env("RECOMP_VSH_THREADS",       "4");
     set_default_env("RECOMP_PB_EXEC",           "1");
     set_default_env("RECOMP_PB_WALK",           "dma");
     set_default_env("RECOMP_VBLANK",            "paced");
@@ -890,7 +939,7 @@ int main(int argc, char **argv)
     set_default_env("RECOMP_CONTIG_AVOID_IMAGE","1");
     set_default_env("RECOMP_STRIP_ALT_WINDING", "1");
 
-    snprintf(s_posix_xbe_path, sizeof(s_posix_xbe_path), "%s/default.xbe", s_posix_cfg.game_dir);
+    xiso_find_default_xbe(s_posix_cfg.game_dir, s_posix_xbe_path, sizeof(s_posix_xbe_path));
 
     install_posix_signal_handlers();
 

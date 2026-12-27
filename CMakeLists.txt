@@ -9,6 +9,12 @@ project(sims_bustin_out_recomp C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+# Default single-config Unix generators (Makefiles/Ninja) to Release so the
+# 25,891 lifted functions are always compiled with optimizations enabled.
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type (Release, RelWithDebInfo, Debug)" FORCE)
+endif()
+
 if(WIN32)
     add_compile_definitions(
         WIN32_LEAN_AND_MEAN

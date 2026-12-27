@@ -64,10 +64,28 @@ jobs:
           cmake --build build_rt --parallel "$(nproc)"
           ctest --test-dir build_rt --output-on-failure
 
-      - name: Compile port POSIX sources (-Wall -Wextra -Werror) & link smoke test
+      - name: Compile port POSIX sources (-Wall -Wextra -Werror) & verify root CMake build
         run: |
-          mkdir -p build_ci/gen
-          cat <<'EOF' > build_ci/gen/ci_stubs.c
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 \
+            -Isrc -Ithird_party/xboxrecomp/include -Ithird_party/xboxrecomp/src \
+            -Ithird_party/xboxrecomp/src/kernel -Ithird_party/xboxrecomp/src/d3d \
+            -Ithird_party/xboxrecomp/src/audio -Ithird_party/xboxrecomp/src/input \
+            -Ithird_party/xboxrecomp/src/nv2a -Ithird_party/xboxrecomp/src/video \
+            -Ithird_party/xboxrecomp/src/apu -Ithird_party/xboxrecomp/src/usb \
+            -c src/main.c -o /tmp/ci_main.o
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 \
+            -Isrc -Ithird_party/xboxrecomp/include -Ithird_party/xboxrecomp/src \
+            -Ithird_party/xboxrecomp/src/kernel -Ithird_party/xboxrecomp/src/d3d \
+            -Ithird_party/xboxrecomp/src/audio -Ithird_party/xboxrecomp/src/input \
+            -Ithird_party/xboxrecomp/src/nv2a -Ithird_party/xboxrecomp/src/video \
+            -Ithird_party/xboxrecomp/src/apu -Ithird_party/xboxrecomp/src/usb \
+            -c src/recomp_manual.c -o /tmp/ci_recomp_manual.o
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 \
+            -Isrc -c src/xiso_extract.c -o /tmp/ci_xiso_extract.o
+          gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 \
+            -Isrc -c src/launcher_config.c -o /tmp/ci_launcher_config.o
+          mkdir -p src/recomp/gen
+          cat <<'EOF' > src/recomp/gen/ci_stubs.c
           #include <stdint.h>
           void xbe_entry_point(void) {}
           int recomp_dispatch_init(void) { return 1; }
@@ -75,50 +93,18 @@ jobs:
           void sub_002224B5(void) {}
           void sub_0024D240(void) {}
           EOF
-          gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 \
-            -Isrc -Ithird_party/xboxrecomp/include -Ithird_party/xboxrecomp/src \
-            -Ithird_party/xboxrecomp/src/kernel -Ithird_party/xboxrecomp/src/d3d \
-            -Ithird_party/xboxrecomp/src/audio -Ithird_party/xboxrecomp/src/input \
-            -Ithird_party/xboxrecomp/src/nv2a -Ithird_party/xboxrecomp/src/video \
-            -Ithird_party/xboxrecomp/src/apu -Ithird_party/xboxrecomp/src/usb \
-            -c src/main.c -o build_ci/main.o
-          gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 \
-            -Isrc -Ithird_party/xboxrecomp/include -Ithird_party/xboxrecomp/src \
-            -Ithird_party/xboxrecomp/src/kernel -Ithird_party/xboxrecomp/src/d3d \
-            -Ithird_party/xboxrecomp/src/audio -Ithird_party/xboxrecomp/src/input \
-            -Ithird_party/xboxrecomp/src/nv2a -Ithird_party/xboxrecomp/src/video \
-            -Ithird_party/xboxrecomp/src/apu -Ithird_party/xboxrecomp/src/usb \
-            -c src/recomp_manual.c -o build_ci/recomp_manual.o
-          gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 \
-            -Isrc -c src/xiso_extract.c -o build_ci/xiso_extract.o
-          gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 \
-            -Isrc -c src/launcher_config.c -o build_ci/launcher_config.o
-          gcc -std=c11 -O2 -c build_ci/gen/ci_stubs.c -o build_ci/ci_stubs.o
-          gcc -rdynamic build_ci/main.o build_ci/recomp_manual.o build_ci/xiso_extract.o \
-            build_ci/launcher_config.o build_ci/ci_stubs.o \
-            -Wl,--start-group \
-              build_rt/src/kernel/libxbox_kernel.a \
-              build_rt/src/d3d/libxbox_d3d8.a \
-              build_rt/src/audio/libxbox_dsound.a \
-              build_rt/src/input/libxbox_input.a \
-              build_rt/src/input/mapping/libxbox_input_map.a \
-              build_rt/src/usb/libxbox_usb.a \
-              build_rt/src/apu/libxbox_apu.a \
-              build_rt/src/nv2a/libxbox_nv2a.a \
-              build_rt/src/video/libxbox_video.a \
-              build_rt/src/platform/libplatform.a \
-              build_rt/src/platform/libhost_time.a \
-              build_rt/src/platform/librecomp_exit_hook.a \
-            -Wl,--end-group \
-            $(pkg-config --libs sdl2 epoxy) -lpthread -lm -ldl \
-            -o build_ci/sims_ci_smoke
-          ./build_ci/sims_ci_smoke --help
-          ./build_ci/sims_ci_smoke --launcher
+          cmake -S . -B build_full -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_full --parallel "$(nproc)"
+          ./build_full/sims_bustin_out_recomp --help
+          ./build_full/sims_bustin_out_recomp --launcher
+          ./build_full/sims_bustin_out_recomp --config /tmp/ci_test.ini --60fps --fullscreen --stretch --mute --write-config --launcher
+          test -f /tmp/ci_test.ini
 
       - name: Validate Linux/macOS shell scripts
         run: |
           bash -n setup.sh
           bash -n play.sh
+          ./play.sh --help
           ./setup.sh --check-only
 
   macos:
@@ -138,10 +124,28 @@ jobs:
           cmake --build build_rt --parallel "$(sysctl -n hw.ncpu)"
           ctest --test-dir build_rt --output-on-failure
 
-      - name: Compile port POSIX sources (-Wall -Wextra -Werror) & link smoke test
+      - name: Compile port POSIX sources (-Wall -Wextra -Werror) & verify root CMake build
         run: |
-          mkdir -p build_ci/gen
-          cat <<'EOF' > build_ci/gen/ci_stubs.c
+          clang -std=c11 -O2 -Wall -Wextra -Werror \
+            -Isrc -Ithird_party/xboxrecomp/include -Ithird_party/xboxrecomp/src \
+            -Ithird_party/xboxrecomp/src/kernel -Ithird_party/xboxrecomp/src/d3d \
+            -Ithird_party/xboxrecomp/src/audio -Ithird_party/xboxrecomp/src/input \
+            -Ithird_party/xboxrecomp/src/nv2a -Ithird_party/xboxrecomp/src/video \
+            -Ithird_party/xboxrecomp/src/apu -Ithird_party/xboxrecomp/src/usb \
+            -c src/main.c -o /tmp/ci_main.o
+          clang -std=c11 -O2 -Wall -Wextra -Werror \
+            -Isrc -Ithird_party/xboxrecomp/include -Ithird_party/xboxrecomp/src \
+            -Ithird_party/xboxrecomp/src/kernel -Ithird_party/xboxrecomp/src/d3d \
+            -Ithird_party/xboxrecomp/src/audio -Ithird_party/xboxrecomp/src/input \
+            -Ithird_party/xboxrecomp/src/nv2a -Ithird_party/xboxrecomp/src/video \
+            -Ithird_party/xboxrecomp/src/apu -Ithird_party/xboxrecomp/src/usb \
+            -c src/recomp_manual.c -o /tmp/ci_recomp_manual.o
+          clang -std=c11 -O2 -Wall -Wextra -Werror \
+            -Isrc -c src/xiso_extract.c -o /tmp/ci_xiso_extract.o
+          clang -std=c11 -O2 -Wall -Wextra -Werror \
+            -Isrc -c src/launcher_config.c -o /tmp/ci_launcher_config.o
+          mkdir -p src/recomp/gen
+          cat <<'EOF' > src/recomp/gen/ci_stubs.c
           #include <stdint.h>
           void xbe_entry_point(void) {}
           int recomp_dispatch_init(void) { return 1; }
@@ -149,46 +153,16 @@ jobs:
           void sub_002224B5(void) {}
           void sub_0024D240(void) {}
           EOF
-          clang -std=c11 -O2 -Wall -Wextra -Werror \
-            -Isrc -Ithird_party/xboxrecomp/include -Ithird_party/xboxrecomp/src \
-            -Ithird_party/xboxrecomp/src/kernel -Ithird_party/xboxrecomp/src/d3d \
-            -Ithird_party/xboxrecomp/src/audio -Ithird_party/xboxrecomp/src/input \
-            -Ithird_party/xboxrecomp/src/nv2a -Ithird_party/xboxrecomp/src/video \
-            -Ithird_party/xboxrecomp/src/apu -Ithird_party/xboxrecomp/src/usb \
-            -c src/main.c -o build_ci/main.o
-          clang -std=c11 -O2 -Wall -Wextra -Werror \
-            -Isrc -Ithird_party/xboxrecomp/include -Ithird_party/xboxrecomp/src \
-            -Ithird_party/xboxrecomp/src/kernel -Ithird_party/xboxrecomp/src/d3d \
-            -Ithird_party/xboxrecomp/src/audio -Ithird_party/xboxrecomp/src/input \
-            -Ithird_party/xboxrecomp/src/nv2a -Ithird_party/xboxrecomp/src/video \
-            -Ithird_party/xboxrecomp/src/apu -Ithird_party/xboxrecomp/src/usb \
-            -c src/recomp_manual.c -o build_ci/recomp_manual.o
-          clang -std=c11 -O2 -Wall -Wextra -Werror \
-            -Isrc -c src/xiso_extract.c -o build_ci/xiso_extract.o
-          clang -std=c11 -O2 -Wall -Wextra -Werror \
-            -Isrc -c src/launcher_config.c -o build_ci/launcher_config.o
-          clang -std=c11 -O2 -c build_ci/gen/ci_stubs.c -o build_ci/ci_stubs.o
-          clang build_ci/main.o build_ci/recomp_manual.o build_ci/xiso_extract.o \
-            build_ci/launcher_config.o build_ci/ci_stubs.o \
-            build_rt/src/kernel/libxbox_kernel.a \
-            build_rt/src/d3d/libxbox_d3d8.a \
-            build_rt/src/audio/libxbox_dsound.a \
-            build_rt/src/input/libxbox_input.a \
-            build_rt/src/input/mapping/libxbox_input_map.a \
-            build_rt/src/usb/libxbox_usb.a \
-            build_rt/src/apu/libxbox_apu.a \
-            build_rt/src/nv2a/libxbox_nv2a.a \
-            build_rt/src/video/libxbox_video.a \
-            build_rt/src/platform/libplatform.a \
-            build_rt/src/platform/libhost_time.a \
-            build_rt/src/platform/librecomp_exit_hook.a \
-            $(pkg-config --libs sdl2 epoxy) -lpthread -lm \
-            -o build_ci/sims_ci_smoke
-          ./build_ci/sims_ci_smoke --help
-          ./build_ci/sims_ci_smoke --launcher
+          cmake -S . -B build_full -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_full --parallel "$(sysctl -n hw.ncpu)"
+          ./build_full/sims_bustin_out_recomp --help
+          ./build_full/sims_bustin_out_recomp --launcher
+          ./build_full/sims_bustin_out_recomp --config /tmp/ci_test.ini --60fps --fullscreen --stretch --mute --write-config --launcher
+          test -f /tmp/ci_test.ini
 
       - name: Validate Linux/macOS shell scripts
         run: |
           bash -n setup.sh
           bash -n play.sh
+          ./play.sh --help
           ./setup.sh --check-only

@@ -12,23 +12,26 @@ SKIP_LAUNCH=0
 FORCE_RECOMP=0
 FORCE_BUILD=0
 NO_PROMPT=0
+INSTALL_DESKTOP=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --iso)          ISO_PATH="${2:-}"; shift 2 ;;
-        --check-only)   CHECK_ONLY=1; shift ;;
-        --skip-launch)  SKIP_LAUNCH=1; shift ;;
-        --force-recomp) FORCE_RECOMP=1; shift ;;
-        --force-build)  FORCE_BUILD=1; shift ;;
-        --no-prompt)    NO_PROMPT=1; shift ;;
+        --iso)             ISO_PATH="${2:-}"; shift 2 ;;
+        --check-only)      CHECK_ONLY=1; shift ;;
+        --skip-launch)     SKIP_LAUNCH=1; shift ;;
+        --force-recomp)    FORCE_RECOMP=1; shift ;;
+        --force-build)     FORCE_BUILD=1; shift ;;
+        --no-prompt)       NO_PROMPT=1; shift ;;
+        --install-desktop) INSTALL_DESKTOP=1; shift ;;
         -h|--help)
             echo "Usage: ./setup.sh [options]"
-            echo "  --iso <path>      Path to Original Xbox .iso/.xiso or extracted default.xbe"
-            echo "  --check-only      Verify prerequisites and exit"
-            echo "  --force-recomp    Re-run static recompilation even if src/recomp/gen exists"
-            echo "  --force-build     Force a fresh Release build"
-            echo "  --skip-launch     Do not prompt to launch after building"
-            echo "  --no-prompt       Non-interactive mode"
+            echo "  --iso <path>       Path to Original Xbox .iso/.xiso or extracted default.xbe"
+            echo "  --check-only       Verify prerequisites and exit"
+            echo "  --force-recomp     Re-run static recompilation even if src/recomp/gen exists"
+            echo "  --force-build      Force a fresh Release build"
+            echo "  --install-desktop  Install a Linux application menu entry + Plumbob icon (~/.local/share)"
+            echo "  --skip-launch      Do not prompt to launch after building"
+            echo "  --no-prompt        Non-interactive mode"
             exit 0
             ;;
         *) echo "Unknown option: $1"; exit 1 ;;
@@ -55,20 +58,71 @@ info() { printf "  [INFO] %s\n" "$1"; }
 warn() { printf "  [WARN] %s\n" "$1"; }
 err()  { printf "  [ERR]  %s\n" "$1" >&2; }
 
+to_lower() {
+    printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
+}
+
+find_game_xbe() {
+    if [[ -f "game/default.xbe" ]]; then
+        echo "game/default.xbe"
+        return 0
+    fi
+    if [[ -d "game" ]]; then
+        find game -maxdepth 1 -type f -iname "default.xbe" 2>/dev/null | head -n 1 || true
+    fi
+}
+
+install_linux_desktop_entry() {
+    local app_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    local icon_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
+    local desktop_file="$app_dir/sims-bustin-out-recomp.desktop"
+    local icon_file="$icon_dir/sims-bustin-out-recomp.svg"
+
+    mkdir -p "$app_dir" "$icon_dir"
+    cat > "$icon_file" <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <polygon points="32,4 16,32 32,32" fill="#8cff98"/>
+  <polygon points="32,4 48,32 32,32" fill="#38e058"/>
+  <polygon points="32,60 16,32 32,32" fill="#22bc40"/>
+  <polygon points="32,60 48,32 32,32" fill="#12842e"/>
+  <polygon points="32,4 48,32 32,60 16,32" fill="none" stroke="#0c5c24" stroke-width="2"/>
+</svg>
+SVG
+    cat > "$desktop_file" <<EOF
+[Desktop Entry]
+Type=Application
+Name=The Sims: Bustin' Out (Native Port)
+Comment=Native static recompilation of The Sims: Bustin' Out (Original Xbox)
+Exec=$REPO_ROOT/play.sh
+Path=$REPO_ROOT
+Icon=sims-bustin-out-recomp
+Terminal=false
+Categories=Game;Simulation;
+EOF
+    chmod +x "$desktop_file"
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$app_dir" >/dev/null 2>&1 || true
+    fi
+    ok "Installed Linux desktop shortcut: $desktop_file"
+}
+
 print_install_hint() {
     echo ""
     if [[ "$PLATFORM" == "macOS" ]]; then
         echo "  Install prerequisites with Homebrew:"
-        echo "    brew install cmake pkg-config sdl2 libepoxy python@3.12"
+        echo "    brew install cmake ninja pkg-config sdl2 libepoxy python@3.12"
     elif command -v apt-get >/dev/null 2>&1; then
-        echo "  Install prerequisites on Debian/Ubuntu:"
-        echo "    sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libsdl2-dev libepoxy-dev python3 python3-pip"
+        echo "  Install prerequisites on Debian / Ubuntu / Mint:"
+        echo "    sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build pkg-config libsdl2-dev libepoxy-dev python3 python3-venv python3-pip"
     elif command -v dnf >/dev/null 2>&1; then
-        echo "  Install prerequisites on Fedora:"
-        echo "    sudo dnf install -y gcc cmake pkgconf-pkg-config SDL2-devel libepoxy-devel python3 python3-pip"
+        echo "  Install prerequisites on Fedora / Nobara:"
+        echo "    sudo dnf install -y gcc cmake ninja-build pkgconf-pkg-config SDL2-devel libepoxy-devel python3 python3-pip"
     elif command -v pacman >/dev/null 2>&1; then
         echo "  Install prerequisites on Arch / SteamOS:"
-        echo "    sudo pacman -S --needed base-devel cmake pkgconf sdl2 libepoxy python python-pip"
+        echo "    sudo pacman -S --needed base-devel cmake ninja pkgconf sdl2 libepoxy python python-pip"
+    elif command -v zypper >/dev/null 2>&1; then
+        echo "  Install prerequisites on openSUSE:"
+        echo "    sudo zypper install -y gcc cmake ninja pkg-config libSDL2-devel libepoxy-devel python3 python3-pip"
     else
         echo "  Install: C compiler (gcc/clang), cmake >= 3.20, pkg-config, SDL2, libepoxy, python3 >= 3.10"
     fi
@@ -77,6 +131,7 @@ print_install_hint() {
 # ── Step 1: Check Prerequisites ──────────────────────────────────────────────
 echo "[Step 1/4] Checking prerequisites..."
 MISSING=()
+PY_BIN="python3"
 
 if command -v python3 >/dev/null 2>&1; then
     PY_VER="$(python3 --version 2>&1)"
@@ -94,7 +149,7 @@ else
 fi
 
 if command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1; then
-    CC_BIN="$(command -v cc || command -v clang || command -v gcc)"
+    CC_BIN="$(command -v cc || command -v gcc || command -v clang)"
     ok "C compiler found: $CC_BIN"
 else
     err "C compiler (gcc or clang) not found."
@@ -119,16 +174,33 @@ else
     MISSING+=("pkg-config")
 fi
 
+if command -v ninja >/dev/null 2>&1; then
+    ok "Ninja found: $(ninja --version) (fast parallel builds enabled)"
+fi
+if command -v ccache >/dev/null 2>&1; then
+    ok "ccache found (compiler caching enabled)"
+fi
+
 if command -v python3 >/dev/null 2>&1; then
-    if python3 -c "import capstone" 2>/dev/null; then
+    if [[ -x "$REPO_ROOT/.venv/bin/python3" ]] && "$REPO_ROOT/.venv/bin/python3" -c "import capstone" 2>/dev/null; then
+        PY_BIN="$REPO_ROOT/.venv/bin/python3"
+        ok "Python 'capstone' package is installed (in .venv)."
+    elif python3 -c "import capstone" 2>/dev/null; then
         ok "Python 'capstone' package is installed."
     elif [[ "$CHECK_ONLY" -eq 1 ]]; then
-        warn "Python 'capstone' package not installed yet (setup will install it via pip)."
+        warn "Python 'capstone' package not installed yet (setup will install it into .venv or user site-packages)."
     else
         info "Installing Python 'capstone' package..."
-        python3 -m pip install --quiet capstone || python3 -m pip install --user --break-system-packages --quiet capstone || MISSING+=("capstone")
-        if python3 -c "import capstone" 2>/dev/null; then
+        # Prefer an isolated .venv first (clean on Debian 12 / Ubuntu 24.04 / Arch PEP 668).
+        if python3 -m venv "$REPO_ROOT/.venv" 2>/dev/null && "$REPO_ROOT/.venv/bin/pip" install --quiet capstone 2>/dev/null; then
+            PY_BIN="$REPO_ROOT/.venv/bin/python3"
+            ok "Installed Python 'capstone' in local .venv."
+        elif python3 -m pip install --user --quiet capstone 2>/dev/null \
+          || python3 -m pip install --user --break-system-packages --quiet capstone 2>/dev/null; then
             ok "Installed Python 'capstone' package."
+        else
+            err "Could not install Python 'capstone' package."
+            MISSING+=("capstone")
         fi
     fi
 fi
@@ -150,7 +222,7 @@ echo ""
 echo "[Step 2/4] Checking game files (game/default.xbe)..."
 
 check_xbe_tid() {
-    python3 - "$1" <<'PY'
+    "$PY_BIN" - "$1" <<'PY'
 import struct, sys
 b = open(sys.argv[1], "rb").read(8192)
 assert len(b) >= 0x120 and b[:4] == b"XBEH"
@@ -163,7 +235,7 @@ PY
 }
 
 find_nearby_xbox_iso() {
-    python3 - "$REPO_ROOT" <<'PY'
+    "$PY_BIN" - "$REPO_ROOT" <<'PY'
 import os, sys
 root = sys.argv[1]
 parent = os.path.dirname(root)
@@ -212,9 +284,9 @@ pick_file_dialog() {
     if [[ "$PLATFORM" == "macOS" ]] && command -v osascript >/dev/null 2>&1; then
         osascript -e 'POSIX path of (choose file with prompt "Select your Original Xbox ISO (.iso) or extracted default.xbe for The Sims: Bustin'\'' Out:")' 2>/dev/null || true
     elif command -v zenity >/dev/null 2>&1 && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
-        zenity --file-selection --title="Select The Sims: Bustin' Out Xbox ISO or default.xbe" --file-filter="Xbox ISO or default.xbe | *.iso *.xiso default.xbe" 2>/dev/null || true
+        zenity --file-selection --title="Select The Sims: Bustin' Out Xbox ISO or default.xbe" --file-filter="Xbox ISO or default.xbe | *.iso *.xiso default.xbe Default.xbe DEFAULT.XBE" 2>/dev/null || true
     elif command -v kdialog >/dev/null 2>&1 && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
-        kdialog --getopenfilename "$HOME" "*.iso *.xiso default.xbe | Xbox ISO or default.xbe" 2>/dev/null || true
+        kdialog --getopenfilename "$HOME" "*.iso *.xiso default.xbe Default.xbe | Xbox ISO or default.xbe" 2>/dev/null || true
     else
         read -r -p "  Enter full path to your Xbox .iso or extracted default.xbe: " ans || true
         echo "${ans//\"/}"
@@ -225,10 +297,11 @@ GAME_FILE_COUNT=0
 if [[ -d "game" ]]; then
     GAME_FILE_COUNT="$(find game -maxdepth 1 -type f | wc -l | tr -d ' ')"
 fi
+GAME_XBE="$(find_game_xbe)"
 
-if [[ -f "game/default.xbe" && "$GAME_FILE_COUNT" -ge 5 ]]; then
-    TID="$(check_xbe_tid game/default.xbe 2>/dev/null || echo unknown)"
-    ok "Found extracted game files in game/ ($GAME_FILE_COUNT files, Title ID: $TID)"
+if [[ -n "$GAME_XBE" && -f "$GAME_XBE" && "$GAME_FILE_COUNT" -ge 5 ]]; then
+    TID="$(check_xbe_tid "$GAME_XBE" 2>/dev/null || echo unknown)"
+    ok "Found extracted game files in game/ ($GAME_FILE_COUNT files, XBE: $GAME_XBE, Title ID: $TID)"
 else
     CHOSEN="$ISO_PATH"
     if [[ -z "$CHOSEN" ]]; then
@@ -253,7 +326,8 @@ else
         exit 1
     fi
 
-    if [[ "${CHOSEN,,}" == *.xbe ]]; then
+    CHOSEN_LOWER="$(to_lower "$CHOSEN")"
+    if [[ "$CHOSEN_LOWER" == *.xbe ]]; then
         SRC_DIR="$(cd "$(dirname "$CHOSEN")" && pwd)"
         mkdir -p game
         DST_DIR="$(cd game && pwd)"
@@ -264,16 +338,17 @@ else
     else
         info "Extracting Xbox ISO -> game/ (original ISO is untouched)..."
         mkdir -p game
-        PYTHONPATH="$REPO_ROOT/third_party/xboxrecomp" python3 -m tools.xiso unpack "$CHOSEN" -o game
+        PYTHONPATH="$REPO_ROOT/third_party/xboxrecomp" "$PY_BIN" -m tools.xiso unpack "$CHOSEN" -o game
     fi
 
-    if [[ ! -f "game/default.xbe" ]]; then
+    GAME_XBE="$(find_game_xbe)"
+    if [[ -z "$GAME_XBE" || ! -f "$GAME_XBE" ]]; then
         err "default.xbe was not found in game/ after extraction."
         exit 1
     fi
-    TID="$(check_xbe_tid game/default.xbe 2>/dev/null || echo unknown)"
+    TID="$(check_xbe_tid "$GAME_XBE" 2>/dev/null || echo unknown)"
     GAME_FILE_COUNT="$(find game -maxdepth 1 -type f | wc -l | tr -d ' ')"
-    ok "Ready: $GAME_FILE_COUNT files in game/ (Title ID: $TID)"
+    ok "Ready: $GAME_FILE_COUNT files in game/ (XBE: $GAME_XBE, Title ID: $TID)"
 fi
 
 # ── Step 3: Static Recompilation ─────────────────────────────────────────────
@@ -283,21 +358,21 @@ if [[ -f "src/recomp/gen/recomp_dispatch.c" && "$FORCE_RECOMP" -eq 0 ]]; then
     ok "Recompiled C sources already present in src/recomp/gen/ (pass --force-recomp to regenerate)."
 else
     export PYTHONPATH="$REPO_ROOT/third_party/xboxrecomp"
-    info "[1/4] Disassembling game/default.xbe -> analysis/disasm ..."
-    python3 -m tools.disasm game/default.xbe -o analysis/disasm
+    info "[1/4] Disassembling $GAME_XBE -> analysis/disasm ..."
+    "$PY_BIN" -m tools.disasm "$GAME_XBE" -o analysis/disasm
     info "[2/4] Identifying functions -> analysis/func_id ..."
-    python3 -m tools.func_id game/default.xbe \
+    "$PY_BIN" -m tools.func_id "$GAME_XBE" \
         --functions analysis/disasm/functions.json \
         --strings analysis/disasm/strings.json \
         --xrefs analysis/disasm/xrefs.json \
         -o analysis/func_id
     info "[3/4] Running ABI analysis -> analysis/abi ..."
-    python3 -m tools.abi_analysis game/default.xbe \
+    "$PY_BIN" -m tools.abi_analysis "$GAME_XBE" \
         --disasm-dir analysis/disasm \
         --func-id-dir analysis/func_id \
         --output-dir analysis/abi
     info "[4/4] Lifting x86 -> C into src/recomp/gen (excluding manual overrides)..."
-    python3 -m tools.recomp game/default.xbe \
+    "$PY_BIN" -m tools.recomp "$GAME_XBE" \
         --game-name "The Sims Bustin Out" \
         --all \
         --split 250 \
@@ -318,14 +393,31 @@ if [[ -x "$EXE_PATH" && "$FORCE_BUILD" -eq 0 && "$FORCE_RECOMP" -eq 0 ]] \
    && [[ "$EXE_PATH" -nt "src/recomp/gen/recomp_dispatch.c" ]]; then
     ok "Executable is already up-to-date: build/sims_bustin_out_recomp"
 else
-    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    CMAKE_ARGS=(-S . -B build -DCMAKE_BUILD_TYPE=Release)
+    if command -v ninja >/dev/null 2>&1; then
+        # Only switch to Ninja if build/ isn't already configured with Makefiles
+        if [[ ! -f "build/CMakeCache.txt" ]] || grep -q "CMAKE_GENERATOR:INTERNAL=Ninja" "build/CMakeCache.txt" 2>/dev/null; then
+            CMAKE_ARGS+=(-G Ninja)
+        fi
+    fi
+    if command -v ccache >/dev/null 2>&1; then
+        CMAKE_ARGS+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache)
+    fi
+    cmake "${CMAKE_ARGS[@]}"
     cmake --build build --parallel "$NPROC"
     ok "Build succeeded: build/sims_bustin_out_recomp"
+fi
+
+if [[ "$PLATFORM" == "Linux" && "$INSTALL_DESKTOP" -eq 1 ]]; then
+    install_linux_desktop_entry
 fi
 
 echo ""
 echo "======================================================================"
 echo "  Setup Complete! Run ./play.sh anytime to launch the game."
+if [[ "$PLATFORM" == "Linux" && "$INSTALL_DESKTOP" -eq 0 ]]; then
+    echo "  Tip: Run ./setup.sh --install-desktop to add an app menu icon."
+fi
 echo "======================================================================"
 echo ""
 

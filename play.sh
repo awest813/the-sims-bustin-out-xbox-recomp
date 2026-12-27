@@ -3,6 +3,29 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
 
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    echo "The Sims: Bustin' Out (USA) - Native Linux / macOS Launcher"
+    echo ""
+    echo "Usage: ./play.sh [options]"
+    echo ""
+    echo "Common options:"
+    echo "  --fullscreen / --windowed      Start in borderless fullscreen or windowed mode"
+    echo "  --stretch                      Stretch image to fill window (default: 4:3)"
+    echo "  --60fps / --30fps              Unlock 60 FPS or lock to 30 FPS"
+    echo "  --mute                         Mute audio output (keeps APU handshake active)"
+    echo "  --fps                          Show live FPS counter in title bar (F2 toggles)"
+    echo "  --launcher                     Print active sims_launcher.ini settings and exit"
+    echo "  --write-config                 Save current CLI flags to sims_launcher.ini"
+    echo "  --config <path.ini>            Use a custom INI file"
+    echo "  --inspect-iso <file.iso>       Inspect an Original Xbox ISO"
+    echo "  --extract-iso <iso> <dir>      Extract an Original Xbox ISO"
+    echo ""
+    echo "In-game hotkeys:"
+    echo "  F11 or Alt+Enter               Toggle borderless fullscreen"
+    echo "  F2                             Toggle live FPS counter in window title"
+    exit 0
+fi
+
 EXE="$REPO_ROOT/build/sims_bustin_out_recomp"
 if [[ ! -x "$EXE" ]]; then
     echo ""
