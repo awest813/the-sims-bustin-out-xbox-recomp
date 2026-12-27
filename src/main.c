@@ -360,7 +360,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     size_t xbe_size = 0;
     LauncherConfig cfg;
     GameDirInfo ginfo;
-    char xbe_path[MAX_PATH * 2];
+    char xbe_path[LAUNCHER_PATH_MAX * 2];
     const char *override_ini = NULL;
     const char *capture_bmp  = NULL;
     int capture_tab = 0;
@@ -504,7 +504,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
 
     /* Step 1: Load XBE */
     if (!load_xbe(xbe_path, &xbe_data, &xbe_size)) {
-        char msg[MAX_PATH * 2 + 128];
+        char msg[LAUNCHER_PATH_MAX * 2 + 128];
         snprintf(msg, sizeof(msg),
                  "Failed to load default.xbe from:\n%s\n\n"
                  "Run with --launcher to pick an Xbox ISO or extracted game folder.",
@@ -670,7 +670,7 @@ extern int  xbox_HostWindowMain(int (*guest_main)(void));
 extern void xbox_FramebufferWindowSetTitle(const uint16_t *name, int max_chars);
 
 static LauncherConfig s_posix_cfg;
-static char           s_posix_xbe_path[MAX_PATH * 2];
+static char           s_posix_xbe_path[LAUNCHER_PATH_MAX * 2];
 
 static void posix_fault_handler(int sig, siginfo_t *si, void *uctx)
 {

@@ -145,8 +145,8 @@ static void get_exe_dir(char *out, size_t out_sz)
 
 static int has_game_xbe(const char *root_dir)
 {
-    char gdir[MAX_PATH * 2];
-    char xbe[MAX_PATH * 2];
+    char gdir[LAUNCHER_PATH_MAX * 2];
+    char xbe[LAUNCHER_PATH_MAX * 2];
     join_path(gdir, sizeof(gdir), root_dir, CFG_SEP, "game");
     return xiso_find_default_xbe(gdir, xbe, sizeof(xbe));
 }
@@ -156,9 +156,9 @@ static int has_game_xbe(const char *root_dir)
  * CMakeLists.txt, use that project root; otherwise use the exe's directory. */
 static void detect_base_dir(char *out, size_t out_sz)
 {
-    char exe_dir[MAX_PATH];
-    char cand[MAX_PATH];
-    char probe[MAX_PATH * 2];
+    char exe_dir[LAUNCHER_PATH_MAX];
+    char cand[LAUNCHER_PATH_MAX];
+    char probe[LAUNCHER_PATH_MAX * 2];
 
     get_exe_dir(exe_dir, sizeof(exe_dir));
 
@@ -208,13 +208,13 @@ static int has_iso_ext(const char *name)
 
 static int find_xbox_iso_in_dir(const char *dir, char *out, size_t out_sz, int *out_exact_match)
 {
-    char fallback[MAX_PATH];
+    char fallback[LAUNCHER_PATH_MAX];
     fallback[0] = '\0';
 
 #ifdef _WIN32
     {
         static const char *k_pats[2] = { "%s\\*.iso", "%s\\*.xiso" };
-        char pattern[MAX_PATH * 2];
+        char pattern[LAUNCHER_PATH_MAX * 2];
         WIN32_FIND_DATAA fd;
         HANDLE h;
         int p;
@@ -226,7 +226,7 @@ static int find_xbox_iso_in_dir(const char *dir, char *out, size_t out_sz, int *
                 continue;
             do {
                 if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-                    char cand[MAX_PATH];
+                    char cand[LAUNCHER_PATH_MAX];
                     XisoInfo info;
                     snprintf(cand, sizeof(cand), "%s\\%s", dir, fd.cFileName);
                     if (xiso_inspect(cand, &info)) {
@@ -250,7 +250,7 @@ static int find_xbox_iso_in_dir(const char *dir, char *out, size_t out_sz, int *
         if (dp) {
             struct dirent *de;
             while ((de = readdir(dp)) != NULL) {
-                char cand[MAX_PATH * 2];
+                char cand[LAUNCHER_PATH_MAX * 2];
                 struct stat st;
                 XisoInfo info;
                 if (!has_iso_ext(de->d_name)) continue;
@@ -281,8 +281,8 @@ static int find_xbox_iso_in_dir(const char *dir, char *out, size_t out_sz, int *
 
 static void detect_nearby_iso(const char *base_dir, char *out, size_t out_sz)
 {
-    char parent[MAX_PATH];
-    char fallback[MAX_PATH];
+    char parent[LAUNCHER_PATH_MAX];
+    char fallback[LAUNCHER_PATH_MAX];
     int exact = 0;
 
     out[0] = '\0';
@@ -310,7 +310,7 @@ static void detect_nearby_iso(const char *base_dir, char *out, size_t out_sz)
     /* Check immediate subdirectories of parent */
 #ifdef _WIN32
     {
-        char sub[MAX_PATH * 2];
+        char sub[LAUNCHER_PATH_MAX * 2];
         WIN32_FIND_DATAA fd;
         HANDLE h;
         snprintf(sub, sizeof(sub), "%s\\*", parent);
@@ -320,7 +320,7 @@ static void detect_nearby_iso(const char *base_dir, char *out, size_t out_sz)
                 if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
                  && strcmp(fd.cFileName, ".") != 0
                  && strcmp(fd.cFileName, "..") != 0) {
-                    char child[MAX_PATH * 2];
+                    char child[LAUNCHER_PATH_MAX * 2];
                     snprintf(child, sizeof(child), "%s\\%s", parent, fd.cFileName);
                     if (find_xbox_iso_in_dir(child, out, out_sz, &exact)) {
                         if (exact) { FindClose(h); return; }
@@ -338,7 +338,7 @@ static void detect_nearby_iso(const char *base_dir, char *out, size_t out_sz)
         if (dp) {
             struct dirent *de;
             while ((de = readdir(dp)) != NULL) {
-                char child[MAX_PATH * 2];
+                char child[LAUNCHER_PATH_MAX * 2];
                 struct stat st;
                 if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
                     continue;
@@ -362,7 +362,7 @@ static void detect_nearby_iso(const char *base_dir, char *out, size_t out_sz)
 
 void launcher_config_defaults(LauncherConfig *cfg, const char *override_ini_path)
 {
-    char base[MAX_PATH];
+    char base[LAUNCHER_PATH_MAX];
 
     memset(cfg, 0, sizeof(*cfg));
     detect_base_dir(base, sizeof(base));
@@ -407,7 +407,7 @@ static void trim_ws(char *s)
 static void posix_load_ini(LauncherConfig *cfg, const char *ini_path)
 {
     FILE *f = fopen(ini_path, "r");
-    char line[MAX_PATH + 128];
+    char line[LAUNCHER_PATH_MAX + 128];
     char sec[64] = "";
     if (!f) return;
 
@@ -465,7 +465,7 @@ void launcher_config_load(LauncherConfig *cfg)
 
     if (file_exists(ini)) {
 #ifdef _WIN32
-        char buf[MAX_PATH];
+        char buf[LAUNCHER_PATH_MAX];
         GetPrivateProfileStringA("Paths", "game_dir", cfg->game_dir, buf, sizeof(buf), ini);
         if (buf[0]) snprintf(cfg->game_dir, sizeof(cfg->game_dir), "%s", buf);
 

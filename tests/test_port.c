@@ -152,8 +152,8 @@ static void test_xiso_and_case_lookup(void)
     const char *tmp = get_tmp_dir();
     char iso_path[512];
     char out_dir[512];
-    char xbe_found[512];
-    char sample_path[512];
+    char xbe_found[640];
+    char sample_path[640];
     char err[256];
     XisoInfo info;
     GameDirInfo ginfo;

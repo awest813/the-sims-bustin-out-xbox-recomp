@@ -4,19 +4,17 @@
 #ifndef SIMS_LAUNCHER_CONFIG_H
 #define SIMS_LAUNCHER_CONFIG_H
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-#ifndef MAX_PATH
-#define MAX_PATH 1024
-#endif
+/* Use an explicit fixed path capacity rather than MAX_PATH so the struct layout
+ * is identical across every translation unit regardless of whether Win32 or
+ * xboxrecomp's xbox_winnt.h (which defines MAX_PATH = 260) was included first. */
+#define LAUNCHER_PATH_MAX 1024
 
 typedef struct {
     /* [Paths] */
-    char config_path[MAX_PATH];
-    char game_dir[MAX_PATH];
-    char iso_path[MAX_PATH];
-    char save_dir[MAX_PATH];
+    char config_path[LAUNCHER_PATH_MAX];
+    char game_dir[LAUNCHER_PATH_MAX];
+    char iso_path[LAUNCHER_PATH_MAX];
+    char save_dir[LAUNCHER_PATH_MAX];
 
     /* [Display] */
     int  win_width;      /* e.g. 640, 1280, 1920, 2560 */
