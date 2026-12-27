@@ -50,22 +50,27 @@ static void copy_str(char *dst, size_t dst_sz, const char *src)
 
 static void join_path(char *dst, size_t dst_sz, const char *a, char sep, const char *b)
 {
-    size_t la, lb, pos = 0;
+    size_t pos = 0, max_len;
     if (!dst || dst_sz == 0) return;
-    la = a ? strlen(a) : 0;
-    if (la >= dst_sz) la = dst_sz - 1;
-    if (la > 0) {
-        memcpy(dst, a, la);
-        pos = la;
+    max_len = dst_sz - 1;
+    if (a) {
+        size_t la = strlen(a);
+        if (la > max_len) la = max_len;
+        if (la > 0) {
+            memcpy(dst, a, la);
+            pos = la;
+        }
     }
-    if (pos + 1 < dst_sz) {
+    if (pos < max_len)
         dst[pos++] = sep;
-    }
-    lb = b ? strlen(b) : 0;
-    if (pos + lb >= dst_sz) lb = dst_sz - 1 - pos;
-    if (lb > 0) {
-        memcpy(dst + pos, b, lb);
-        pos += lb;
+    if (b && pos < max_len) {
+        size_t lb = strlen(b);
+        size_t rem = max_len - pos;
+        if (lb > rem) lb = rem;
+        if (lb > 0) {
+            memcpy(dst + pos, b, lb);
+            pos += lb;
+        }
     }
     dst[pos] = '\0';
 }
