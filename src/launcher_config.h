@@ -4,7 +4,12 @@
 #ifndef SIMS_LAUNCHER_CONFIG_H
 #define SIMS_LAUNCHER_CONFIG_H
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
+#ifndef MAX_PATH
+#define MAX_PATH 1024
+#endif
 
 typedef struct {
     /* [Paths] */

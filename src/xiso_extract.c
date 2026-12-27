@@ -1,10 +1,30 @@
 /*
- * Native Xbox XISO (XDVDFS) Inspector & Extractor for Windows
+ * Native Xbox XISO (XDVDFS) Inspector & Extractor (Windows, Linux, macOS)
  */
+#if !defined(_WIN32)
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef _FILE_OFFSET_BITS
+#define _FILE_OFFSET_BITS 64
+#endif
+#endif
+
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include <dirent.h>
+#include <errno.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifndef MAX_PATH
+#define MAX_PATH 1024
+#endif
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +36,98 @@
 #define XISO_SECTOR_SIZE 2048ULL
 #define XISO_MAGIC       "MICROSOFT*XBOX*MEDIA"
 #define XISO_MAGIC_LEN   20
+
+/* ── Cross-Platform 64-Bit File I/O Abstraction ────────────── */
+
+#ifdef _WIN32
+typedef HANDLE XisoFile;
+#define XISO_INVALID_FILE INVALID_HANDLE_VALUE
+#define XISO_SEP '\\'
+#define xiso_strcasecmp _stricmp
+
+static XisoFile xfile_open_read(const char *path, int sequential)
+{
+    return CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                       sequential ? FILE_FLAG_SEQUENTIAL_SCAN : FILE_ATTRIBUTE_NORMAL, NULL);
+}
+static XisoFile xfile_open_write(const char *path)
+{
+    return CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+}
+static void xfile_close(XisoFile f) { CloseHandle(f); }
+static int xfile_seek(XisoFile f, uint64_t off)
+{
+    LARGE_INTEGER li;
+    li.QuadPart = (LONGLONG)off;
+    return SetFilePointerEx(f, li, NULL, FILE_BEGIN) ? 1 : 0;
+}
+static int xfile_read(XisoFile f, void *buf, uint32_t sz, uint32_t *out_got)
+{
+    DWORD got = 0;
+    BOOL ok = ReadFile(f, buf, sz, &got, NULL);
+    if (out_got) *out_got = (uint32_t)got;
+    return ok ? 1 : 0;
+}
+static int xfile_write(XisoFile f, const void *buf, uint32_t sz)
+{
+    DWORD wrote = 0;
+    return (WriteFile(f, buf, sz, &wrote, NULL) && wrote == sz) ? 1 : 0;
+}
+static uint64_t xfile_size(XisoFile f)
+{
+    LARGE_INTEGER sz;
+    if (!GetFileSizeEx(f, &sz) || sz.QuadPart < 0) return 0;
+    return (uint64_t)sz.QuadPart;
+}
+static void xfile_unlink(const char *path) { DeleteFileA(path); }
+static int xfile_mkdir_one(const char *path)
+{
+    if (CreateDirectoryA(path, NULL)) return 1;
+    return (GetLastError() == ERROR_ALREADY_EXISTS) ? 1 : 0;
+}
+#else
+typedef FILE *XisoFile;
+#define XISO_INVALID_FILE NULL
+#define XISO_SEP '/'
+#define xiso_strcasecmp strcasecmp
+
+static XisoFile xfile_open_read(const char *path, int sequential)
+{
+    (void)sequential;
+    return fopen(path, "rb");
+}
+static XisoFile xfile_open_write(const char *path) { return fopen(path, "wb"); }
+static void xfile_close(XisoFile f) { fclose(f); }
+static int xfile_seek(XisoFile f, uint64_t off)
+{
+    return (fseeko(f, (off_t)off, SEEK_SET) == 0) ? 1 : 0;
+}
+static int xfile_read(XisoFile f, void *buf, uint32_t sz, uint32_t *out_got)
+{
+    size_t got = fread(buf, 1, sz, f);
+    if (out_got) *out_got = (uint32_t)got;
+    return (got > 0 || !ferror(f)) ? 1 : 0;
+}
+static int xfile_write(XisoFile f, const void *buf, uint32_t sz)
+{
+    return (fwrite(buf, 1, sz, f) == sz) ? 1 : 0;
+}
+static uint64_t xfile_size(XisoFile f)
+{
+    off_t sz;
+    if (fseeko(f, 0, SEEK_END) != 0) return 0;
+    sz = ftello(f);
+    if (sz < 0) return 0;
+    fseeko(f, 0, SEEK_SET);
+    return (uint64_t)sz;
+}
+static void xfile_unlink(const char *path) { unlink(path); }
+static int xfile_mkdir_one(const char *path)
+{
+    if (mkdir(path, 0755) == 0) return 1;
+    return (errno == EEXIST) ? 1 : 0;
+}
+#endif
 
 static uint16_t rd_u16(const uint8_t *p)
 {
@@ -30,24 +142,14 @@ static uint32_t rd_u32(const uint8_t *p)
          | ((uint32_t)p[3] << 24);
 }
 
-static int file_read_at(HANDLE hf, uint64_t offset, void *buf, uint32_t size)
+static int file_read_at(XisoFile hf, uint64_t offset, void *buf, uint32_t size)
 {
-    LARGE_INTEGER li;
-    DWORD got = 0;
-    li.QuadPart = (LONGLONG)offset;
-    if (!SetFilePointerEx(hf, li, NULL, FILE_BEGIN))
+    uint32_t got = 0;
+    if (!xfile_seek(hf, offset))
         return 0;
-    if (!ReadFile(hf, buf, size, &got, NULL) || got != size)
+    if (!xfile_read(hf, buf, size, &got) || got != size)
         return 0;
     return 1;
-}
-
-static uint64_t file_get_size(HANDLE hf)
-{
-    LARGE_INTEGER sz;
-    if (!GetFileSizeEx(hf, &sz) || sz.QuadPart < 0)
-        return 0;
-    return (uint64_t)sz.QuadPart;
 }
 
 static int parse_xbe_cert(const uint8_t *hdr, size_t hdr_len,
@@ -78,7 +180,7 @@ static int parse_xbe_cert(const uint8_t *hdr, size_t hdr_len,
     return 1;
 }
 
-static int find_xiso_partition(HANDLE hf, uint64_t file_size,
+static int find_xiso_partition(XisoFile hf, uint64_t file_size,
                                uint64_t *out_base,
                                uint32_t *out_root_sector,
                                uint32_t *out_root_size)
@@ -135,26 +237,23 @@ static int ensure_dirs_recursive(const char *path)
     memcpy(tmp, path, len + 1);
 
     for (i = 0; i < len; i++) {
-        if (tmp[i] == '/') tmp[i] = '\\';
+        if (tmp[i] == '/' || tmp[i] == '\\') tmp[i] = XISO_SEP;
     }
     for (i = 1; i < len; i++) {
-        if (tmp[i] == '\\') {
+        if (tmp[i] == XISO_SEP) {
+#ifdef _WIN32
             if (i == 2 && tmp[1] == ':') continue; /* drive root like C:\ */
+#endif
             tmp[i] = '\0';
-            CreateDirectoryA(tmp, NULL);
-            tmp[i] = '\\';
+            xfile_mkdir_one(tmp);
+            tmp[i] = XISO_SEP;
         }
     }
-    if (!CreateDirectoryA(tmp, NULL)) {
-        DWORD e = GetLastError();
-        if (e != ERROR_ALREADY_EXISTS)
-            return 0;
-    }
-    return 1;
+    return xfile_mkdir_one(tmp);
 }
 
 typedef struct {
-    HANDLE         hf;
+    XisoFile       hf;
     uint64_t       file_size;
     uint64_t       part_base;
     int            do_extract;
@@ -216,7 +315,7 @@ static void walk_node(WalkCtx *ctx, const uint8_t *table, uint32_t table_size,
         memcpy(name, table + off + 14, nlen);
         name[nlen] = '\0';
         if (rel_path && *rel_path)
-            snprintf(child_rel, sizeof(child_rel), "%s\\%s", rel_path, name);
+            snprintf(child_rel, sizeof(child_rel), "%s%c%s", rel_path, XISO_SEP, name);
         else
             snprintf(child_rel, sizeof(child_rel), "%s", name);
 
@@ -224,7 +323,7 @@ static void walk_node(WalkCtx *ctx, const uint8_t *table, uint32_t table_size,
             if (ctx->info) ctx->info->dir_count++;
             if (ctx->do_extract) {
                 char full_dir[MAX_PATH * 2];
-                snprintf(full_dir, sizeof(full_dir), "%s\\%s", ctx->out_root, child_rel);
+                snprintf(full_dir, sizeof(full_dir), "%s%c%s", ctx->out_root, XISO_SEP, child_rel);
                 ensure_dirs_recursive(full_dir);
             }
             if (size > 0 && depth < 32)
@@ -235,7 +334,7 @@ static void walk_node(WalkCtx *ctx, const uint8_t *table, uint32_t table_size,
                 if (ctx->info) {
                     ctx->info->file_count++;
                     ctx->info->total_bytes += size;
-                    if ((!rel_path || !*rel_path) && _stricmp(name, "default.xbe") == 0) {
+                    if ((!rel_path || !*rel_path) && xiso_strcasecmp(name, "default.xbe") == 0) {
                         uint8_t xbe_hdr[4096];
                         uint32_t to_read = size < sizeof(xbe_hdr) ? size : (uint32_t)sizeof(xbe_hdr);
                         ctx->info->has_default_xbe = 1;
@@ -252,46 +351,43 @@ static void walk_node(WalkCtx *ctx, const uint8_t *table, uint32_t table_size,
                 }
                 if (ctx->do_extract) {
                     char full_path[MAX_PATH * 2];
-                    HANDLE out_hf;
+                    XisoFile out_hf;
                     uint64_t rem = size;
                     uint64_t cur = data_off;
 
-                    snprintf(full_path, sizeof(full_path), "%s\\%s", ctx->out_root, child_rel);
+                    snprintf(full_path, sizeof(full_path), "%s%c%s", ctx->out_root, XISO_SEP, child_rel);
                     if (ctx->progress_cb) {
                         ctx->progress_cb(ctx->files_done, ctx->files_total,
                                          ctx->bytes_done, ctx->bytes_total,
                                          child_rel, ctx->user_data);
                     }
-                    out_hf = CreateFileA(full_path, GENERIC_WRITE, 0, NULL,
-                                         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-                    if (out_hf == INVALID_HANDLE_VALUE) {
+                    out_hf = xfile_open_write(full_path);
+                    if (out_hf == XISO_INVALID_FILE) {
                         snprintf(ctx->err, sizeof(ctx->err),
-                                 "Failed to create output file: %s", child_rel);
+                                 "Failed to create output file: %.180s", child_rel);
                         ctx->failed = 1;
                     } else {
-                        LARGE_INTEGER li;
-                        li.QuadPart = (LONGLONG)cur;
-                        if (!SetFilePointerEx(ctx->hf, li, NULL, FILE_BEGIN)) {
+                        if (!xfile_seek(ctx->hf, cur)) {
                             snprintf(ctx->err, sizeof(ctx->err),
-                                     "Seek error extracting %s", child_rel);
+                                     "Seek error extracting %.180s", child_rel);
                             ctx->failed = 1;
                         }
                         while (rem > 0 && !ctx->failed && !ctx->cancelled) {
-                            DWORD chunk = (rem > ctx->copy_buf_sz) ? ctx->copy_buf_sz : (DWORD)rem;
-                            DWORD got = 0, wrote = 0;
+                            uint32_t chunk = (rem > ctx->copy_buf_sz) ? ctx->copy_buf_sz : (uint32_t)rem;
+                            uint32_t got = 0;
                             if (ctx->cancel_flag && *ctx->cancel_flag) {
                                 ctx->cancelled = 1;
                                 break;
                             }
-                            if (!ReadFile(ctx->hf, ctx->copy_buf, chunk, &got, NULL) || got != chunk) {
+                            if (!xfile_read(ctx->hf, ctx->copy_buf, chunk, &got) || got != chunk) {
                                 snprintf(ctx->err, sizeof(ctx->err),
-                                         "Read error extracting %s", child_rel);
+                                         "Read error extracting %.180s", child_rel);
                                 ctx->failed = 1;
                                 break;
                             }
-                            if (!WriteFile(out_hf, ctx->copy_buf, chunk, &wrote, NULL) || wrote != chunk) {
+                            if (!xfile_write(out_hf, ctx->copy_buf, chunk)) {
                                 snprintf(ctx->err, sizeof(ctx->err),
-                                         "Write error extracting %s (disk full?)", child_rel);
+                                         "Write error extracting %.180s (disk full?)", child_rel);
                                 ctx->failed = 1;
                                 break;
                             }
@@ -303,11 +399,11 @@ static void walk_node(WalkCtx *ctx, const uint8_t *table, uint32_t table_size,
                                                  child_rel, ctx->user_data);
                             }
                         }
-                        CloseHandle(out_hf);
+                        xfile_close(out_hf);
                         if (!ctx->failed && !ctx->cancelled) {
                             ctx->files_done++;
                         } else {
-                            DeleteFileA(full_path);
+                            xfile_unlink(full_path);
                         }
                     }
                 }
@@ -353,7 +449,7 @@ static void walk_dir(WalkCtx *ctx, uint32_t dir_sector, uint32_t dir_size,
 
 int xiso_inspect(const char *iso_path, XisoInfo *out_info)
 {
-    HANDLE hf;
+    XisoFile hf;
     uint64_t file_size, part_base = 0;
     uint32_t root_sector = 0, root_size = 0;
     WalkCtx ctx;
@@ -364,16 +460,15 @@ int xiso_inspect(const char *iso_path, XisoInfo *out_info)
         return 0;
     }
 
-    hf = CreateFileA(iso_path, GENERIC_READ, FILE_SHARE_READ, NULL,
-                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hf == INVALID_HANDLE_VALUE) {
+    hf = xfile_open_read(iso_path, 0);
+    if (hf == XISO_INVALID_FILE) {
         snprintf(out_info->error, sizeof(out_info->error), "Cannot open ISO file.");
         return 0;
     }
 
-    file_size = file_get_size(hf);
+    file_size = xfile_size(hf);
     if (!find_xiso_partition(hf, file_size, &part_base, &root_sector, &root_size)) {
-        CloseHandle(hf);
+        xfile_close(hf);
         snprintf(out_info->error, sizeof(out_info->error),
                  "Not a valid Original Xbox ISO (MICROSOFT*XBOX*MEDIA header not found).");
         return 0;
@@ -389,7 +484,7 @@ int xiso_inspect(const char *iso_path, XisoInfo *out_info)
     ctx.info      = out_info;
 
     walk_dir(&ctx, root_sector, root_size, "", 0);
-    CloseHandle(hf);
+    xfile_close(hf);
 
     if (ctx.failed) {
         snprintf(out_info->error, sizeof(out_info->error), "%s", ctx.err);
@@ -404,7 +499,7 @@ int xiso_extract_all(const char *iso_path, const char *out_dir,
                      char *err_buf, size_t err_buf_sz)
 {
     XisoInfo info;
-    HANDLE hf;
+    XisoFile hf;
     uint64_t file_size, part_base = 0;
     uint32_t root_sector = 0, root_size = 0;
     WalkCtx ctx;
@@ -417,21 +512,20 @@ int xiso_extract_all(const char *iso_path, const char *out_dir,
     }
     if (!ensure_dirs_recursive(out_dir)) {
         if (err_buf && err_buf_sz)
-            snprintf(err_buf, err_buf_sz, "Failed to create destination folder: %s", out_dir);
+            snprintf(err_buf, err_buf_sz, "Failed to create destination folder: %.180s", out_dir);
         return 0;
     }
 
-    hf = CreateFileA(iso_path, GENERIC_READ, FILE_SHARE_READ, NULL,
-                     OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-    if (hf == INVALID_HANDLE_VALUE) {
+    hf = xfile_open_read(iso_path, 1);
+    if (hf == XISO_INVALID_FILE) {
         if (err_buf && err_buf_sz)
             snprintf(err_buf, err_buf_sz, "Cannot reopen ISO file for extraction.");
         return 0;
     }
 
-    file_size = file_get_size(hf);
+    file_size = xfile_size(hf);
     if (!find_xiso_partition(hf, file_size, &part_base, &root_sector, &root_size)) {
-        CloseHandle(hf);
+        xfile_close(hf);
         if (err_buf && err_buf_sz)
             snprintf(err_buf, err_buf_sz, "Failed to locate XISO partition.");
         return 0;
@@ -451,7 +545,7 @@ int xiso_extract_all(const char *iso_path, const char *out_dir,
     ctx.copy_buf_sz = 1024u * 1024u;
     ctx.copy_buf    = (uint8_t *)malloc(ctx.copy_buf_sz);
     if (!ctx.copy_buf) {
-        CloseHandle(hf);
+        xfile_close(hf);
         if (err_buf && err_buf_sz)
             snprintf(err_buf, err_buf_sz, "Out of memory allocating extraction buffer.");
         return 0;
@@ -460,7 +554,7 @@ int xiso_extract_all(const char *iso_path, const char *out_dir,
     walk_dir(&ctx, root_sector, root_size, "", 0);
 
     free(ctx.copy_buf);
-    CloseHandle(hf);
+    xfile_close(hf);
 
     if (ctx.cancelled) {
         if (err_buf && err_buf_sz)
@@ -480,12 +574,48 @@ int xiso_extract_all(const char *iso_path, const char *out_dir,
     return 1;
 }
 
+static uint32_t count_files_in_dir(const char *dir)
+{
+    uint32_t fcnt = 0;
+#ifdef _WIN32
+    char pat[MAX_PATH * 2];
+    WIN32_FIND_DATAA fd;
+    HANDLE hfind;
+    snprintf(pat, sizeof(pat), "%s\\*", dir);
+    hfind = FindFirstFileA(pat, &fd);
+    if (hfind != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                fcnt++;
+        } while (FindNextFileA(hfind, &fd));
+        FindClose(hfind);
+    }
+#else
+    DIR *dp = opendir(dir);
+    if (dp) {
+        struct dirent *de;
+        while ((de = readdir(dp)) != NULL) {
+            char full[MAX_PATH * 2];
+            struct stat st;
+            if (de->d_name[0] == '.' && (de->d_name[1] == '\0'
+                || (de->d_name[1] == '.' && de->d_name[2] == '\0')))
+                continue;
+            snprintf(full, sizeof(full), "%s/%s", dir, de->d_name);
+            if (stat(full, &st) == 0 && S_ISREG(st.st_mode))
+                fcnt++;
+        }
+        closedir(dp);
+    }
+#endif
+    return fcnt;
+}
+
 int xiso_validate_game_dir(const char *game_dir, GameDirInfo *out_info)
 {
     char xbe_path[MAX_PATH * 2];
-    HANDLE hf;
+    XisoFile hf;
     uint8_t buf[4096];
-    DWORD got = 0;
+    uint32_t got = 0;
 
     memset(out_info, 0, sizeof(*out_info));
     if (!game_dir || !*game_dir) {
@@ -493,21 +623,20 @@ int xiso_validate_game_dir(const char *game_dir, GameDirInfo *out_info)
         return 0;
     }
 
-    snprintf(xbe_path, sizeof(xbe_path), "%s\\default.xbe", game_dir);
-    hf = CreateFileA(xbe_path, GENERIC_READ, FILE_SHARE_READ, NULL,
-                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (hf == INVALID_HANDLE_VALUE) {
+    snprintf(xbe_path, sizeof(xbe_path), "%s%cdefault.xbe", game_dir, XISO_SEP);
+    hf = xfile_open_read(xbe_path, 0);
+    if (hf == XISO_INVALID_FILE) {
         snprintf(out_info->status, sizeof(out_info->status),
                  "Missing default.xbe in folder. Pick an ISO to extract or browse to extracted files.");
         return 0;
     }
 
-    if (!ReadFile(hf, buf, sizeof(buf), &got, NULL) || got < 0x180) {
-        CloseHandle(hf);
+    if (!xfile_read(hf, buf, (uint32_t)sizeof(buf), &got) || got < 0x180u) {
+        xfile_close(hf);
         snprintf(out_info->status, sizeof(out_info->status), "default.xbe is unreadable or truncated.");
         return 0;
     }
-    CloseHandle(hf);
+    xfile_close(hf);
 
     if (!parse_xbe_cert(buf, got, &out_info->title_id,
                         out_info->title_name, sizeof(out_info->title_name))) {
@@ -515,40 +644,24 @@ int xiso_validate_game_dir(const char *game_dir, GameDirInfo *out_info)
         return 0;
     }
 
-    /* Count extracted files in game_dir (The Sims: Bustin' Out stores its 60 .arc/.xmv/.bnk files in root) */
-    {
-        char pat[MAX_PATH * 2];
-        WIN32_FIND_DATAA fd;
-        HANDLE hfind;
-        uint32_t fcnt = 0;
-        snprintf(pat, sizeof(pat), "%s\\*", game_dir);
-        hfind = FindFirstFileA(pat, &fd);
-        if (hfind != INVALID_HANDLE_VALUE) {
-            do {
-                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-                    fcnt++;
-            } while (FindNextFileA(hfind, &fd));
-            FindClose(hfind);
-        }
-        out_info->has_data_dir = (fcnt >= 5) ? 1 : 0;
-    }
-
+    /* The Sims: Bustin' Out stores its 60 .arc/.xmv/.bnk files in root */
+    out_info->has_data_dir = (count_files_in_dir(game_dir) >= 5u) ? 1 : 0;
     out_info->valid = 1;
     out_info->title_id_matches = (out_info->title_id == SIMS_EXPECTED_TITLE_ID) ? 1 : 0;
 
     if (!out_info->title_id_matches) {
         snprintf(out_info->status, sizeof(out_info->status),
-                 "Warning: Found '%s' (Title ID 0x%08X), expected 0x%08X (The Sims: Bustin' Out).",
+                 "Warning: Found '%.80s' (Title ID 0x%08X), expected 0x%08X (The Sims: Bustin' Out).",
                  out_info->title_name[0] ? out_info->title_name : "Unknown",
                  out_info->title_id, SIMS_EXPECTED_TITLE_ID);
     } else if (!out_info->has_data_dir) {
         snprintf(out_info->status, sizeof(out_info->status),
-                 "Found '%s' (0x%08X), but game asset archives are missing. Extract the ISO first.",
+                 "Found '%.80s' (0x%08X), but game asset archives are missing. Extract the ISO first.",
                  out_info->title_name, out_info->title_id);
         out_info->valid = 0;
     } else {
         snprintf(out_info->status, sizeof(out_info->status),
-                 "Ready: %s  |  Title ID: 0x%08X  |  Game assets verified",
+                 "Ready: %.80s  |  Title ID: 0x%08X  |  Game assets verified",
                  out_info->title_name[0] ? out_info->title_name : "The Sims: Bustin' Out",
                  out_info->title_id);
     }

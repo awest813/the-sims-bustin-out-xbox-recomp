@@ -1,28 +1,43 @@
-# The Sims: Bustin' Out (USA) — Native Windows x64 Static Recompilation
+# The Sims: Bustin' Out (USA) — Native Static Recompilation (Windows / Linux / macOS)
 
-[![Windows CI](https://github.com/awest813/the-sims-bustin-out-xbox-recomp/actions/workflows/ci.yml/badge.svg)](https://github.com/awest813/the-sims-bustin-out-xbox-recomp/actions/workflows/ci.yml)
+[![Cross-Platform CI](https://github.com/awest813/the-sims-bustin-out-xbox-recomp/actions/workflows/ci.yml/badge.svg)](https://github.com/awest813/the-sims-bustin-out-xbox-recomp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A native Windows x64 static recompilation port of **The Sims: Bustin' Out (USA)** (Original Xbox, Title ID `0x45410043`, XDK `1.0.5558`), built with [`xboxrecomp`](third_party/xboxrecomp).
+A native **Windows x64**, **Linux (x64 / arm64)**, and **macOS (Apple Silicon / Intel)** static recompilation port of **The Sims: Bustin' Out (USA)** (Original Xbox, Title ID `0x45410043`, XDK `1.0.5558`), built with [`xboxrecomp`](third_party/xboxrecomp).
 
 > **Note:** No copyrighted game assets are included. Supply your own legally dumped Original Xbox ISO (`.iso` / `.xiso.iso`) or extracted disc files.
 
 ## 1-Click Setup (Recommended)
 
-No command-line knowledge needed:
+### Windows (Direct3D 11 HLSL GPU + XAudio2 + Native Launcher GUI)
 
 1. **Install prerequisites** (Windows 10/11 x64 — one-time install if you don't already have them):
    ```powershell
    winget install Python.Python.3.12 Kitware.CMake
    winget install Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
    ```
-   *(Already have Visual Studio 2019/2022 with C++ and Python 3.10+? Skip straight to step 2.)*
+   *(Already have Visual Studio 2019/2022 with C++ and Python 3.10+? Skip straight to step 2 — or let `setup.bat` run `winget` for you automatically.)*
 2. **Download or clone this repository**, then **double-click `setup.bat`**:
    - Automatically verifies Python, CMake, and Visual Studio C++ (offering one-click `winget` installation if anything is missing) and installs `capstone` via `pip`.
    - Auto-detects a nearby Xbox `.iso` / `.xiso.iso` or opens a **Windows File Explorer picker** so you can select your legally dumped *The Sims: Bustin' Out (USA)* disc image or an already-extracted `default.xbe` (supports both raw XISO and Redump images — your original files are never modified).
    - Automatically extracts the ISO into `game/`, statically recompiles `default.xbe` into `src/recomp/gen/`, compiles the native Release executable (`build\Release\sims_bustin_out_recomp.exe`), and optionally creates a Desktop shortcut with the Plumbob icon.
    - Offers to launch the game immediately when finished!
 3. **Play anytime**: Double-click **`play.bat`** (if you haven't run setup yet, `play.bat` will offer to run `setup.bat` for you).
+
+### Linux & macOS (Native SDL2 Video/Audio/Gamepad + 1280×960 2×2 FSAA)
+
+1. **Install prerequisites**:
+   - **Ubuntu / Debian**: `sudo apt-get install -y build-essential cmake pkg-config libsdl2-dev libepoxy-dev python3 python3-pip`
+   - **Fedora**: `sudo dnf install -y gcc cmake pkgconf-pkg-config SDL2-devel libepoxy-devel python3 python3-pip`
+   - **Arch / SteamOS**: `sudo pacman -S --needed base-devel cmake pkgconf sdl2 libepoxy python python-pip`
+   - **macOS (Homebrew)**: `brew install cmake pkg-config sdl2 libepoxy python@3.12`
+2. **Run one-click setup**:
+   ```bash
+   chmod +x setup.sh play.sh
+   ./setup.sh
+   ```
+   - Automatically checks tools, installs `capstone`, detects or prompts (via native macOS Finder / Linux Zenity/KDialog file picker) for your `.iso` / `default.xbe`, extracts into `game/`, lifts `default.xbe` into `src/recomp/gen/`, and compiles `build/sims_bustin_out_recomp` in Release.
+3. **Play anytime**: Run `./play.sh` (configure display, 30/60 FPS, fullscreen, or audio mute in `sims_launcher.ini` or via `RECOMP_*` environment variables).
 
 ### Native Launcher & Settings GUI
 
@@ -117,8 +132,9 @@ cmake --build build --config Release --parallel
 | `src/launcher_ui.c/.h`, `src/launcher_config.c/.h` | Native Win32 3-tab Launcher, Settings UI, and `sims_launcher.ini` persistence |
 | `src/xiso_extract.c/.h` | Read-only Original Xbox XISO / Redump ISO inspector & extractor |
 | `src/sims_bustin_out.rc`, `assets/plumbob.ico` | Multi-resolution emerald Plumbob app icon and Windows `VERSIONINFO` resource |
-| `setup.bat`, `scripts/setup.ps1` | 1-click interactive setup wizard (prereq check/winget install, ISO picker/extractor, recomp, build, Desktop shortcut) |
-| `.github/workflows/ci.yml` | Windows CI workflow (vendored `xboxrecomp` `ctest`, `/W4 /WX` static analysis, resource & script checks) |
+| `setup.bat`, `scripts/setup.ps1` | Windows 1-click setup wizard (prereq check/winget install, ISO picker/extractor, recomp, build, Desktop shortcut) |
+| `setup.sh`, `play.sh` | Linux & macOS 1-click setup wizard (apt/dnf/pacman/brew check, native file picker, ISO extractor, recomp, Release build) and launcher |
+| `.github/workflows/ci.yml` | 3-OS CI workflow (`Windows x64`, `Linux x64`, `macOS Apple Silicon` — `xboxrecomp` `ctest`, `-Wall -Wextra -Werror` / `/W4 /WX`, link + CLI smoke tests) |
 | `scripts/recomp.ps1` | Standalone helper script to lift `game/default.xbe` into `src/recomp/gen/` |
 | `third_party/xboxrecomp/` | Vendored MIT-licensed `xboxrecomp` runtime & Python recompilation toolkit |
 

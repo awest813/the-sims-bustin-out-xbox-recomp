@@ -18,10 +18,19 @@
  *   - Intercept D3D/audio calls for custom rendering or sound
  */
 
+#if !defined(_WIN32)
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include <time.h>
+#endif
 #include <stdio.h>
 #include <stdint.h>
 #include <stddef.h>   /* ptrdiff_t */
+#include <string.h>
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <xbox/xboxrecomp.h>
 
 /* ── ICALL trace ring buffer ───────────────────────────────── */
@@ -87,12 +96,26 @@ void sub_0024D300(void)
                 g_esi = saved_esi; g_edi = saved_edi; g_ebx = saved_ebx;
             }
             {
+#ifdef _WIN32
                 DWORD t0 = GetTickCount();
                 while ((int32_t)(*(volatile uint32_t *)(base + sem_va) - fence) < 0) {
                     if (GetTickCount() - t0 >= 250u)
                         break;
                     Sleep(1);
                 }
+#else
+                struct timespec ts0, ts1, slp = { 0, 1000000L };
+                clock_gettime(CLOCK_MONOTONIC, &ts0);
+                while ((int32_t)(*(volatile uint32_t *)(base + sem_va) - fence) < 0) {
+                    uint64_t elapsed_ms;
+                    clock_gettime(CLOCK_MONOTONIC, &ts1);
+                    elapsed_ms = (uint64_t)(ts1.tv_sec - ts0.tv_sec) * 1000ULL
+                               + (uint64_t)(ts1.tv_nsec - ts0.tv_nsec) / 1000000ULL;
+                    if (elapsed_ms >= 250ULL)
+                        break;
+                    nanosleep(&slp, NULL);
+                }
+#endif
             }
         }
     }

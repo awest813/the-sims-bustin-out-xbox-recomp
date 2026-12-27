@@ -1,13 +1,14 @@
 /*
- * Native Xbox XISO (XDVDFS) Inspector & Extractor for Windows
+ * Native Xbox XISO (XDVDFS) Inspector & Extractor (Windows, Linux, macOS)
  *
  * Supports both raw XISO images (partition at 0x0) and Redump/retail dual-layer
  * DVD images (game partition at 0x18300000, 0x0FD90000, or 0x02080000).
- * Uses 64-bit Win32 file I/O so >4 GB ISOs work cleanly.
+ * Uses 64-bit file I/O so >4 GB ISOs work cleanly on all platforms.
  */
 #ifndef SIMS_XISO_EXTRACT_H
 #define SIMS_XISO_EXTRACT_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define SIMS_EXPECTED_TITLE_ID 0x45410043u /* EA - The Sims: Bustin' Out */

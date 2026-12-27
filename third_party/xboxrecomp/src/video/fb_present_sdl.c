@@ -59,6 +59,8 @@ extern ptrdiff_t xbox_GetMemoryOffset(void);
 struct fb_slot {
     uint8_t *px;
     size_t   cap;
+    uint32_t w;
+    uint32_t h;
     uint32_t bpp;
 };
 
@@ -75,6 +77,7 @@ static Uint32          s_frame_event;        /* wakes the main loop */
 static volatile int    s_wake_pending;
 static volatile int    s_in_present;         /* executor inside Present */
 static volatile uint32_t s_fb_va, s_fb_pitch; /* AvSetDisplayMode surface */
+static volatile uint32_t s_aa_sy = 1;         /* 2 for 2x2 FSAA (1280x960) */
 
 /* Counted at the flip, read once a second for the title bar. */
 static uint64_t s_flips;
@@ -94,18 +97,21 @@ void xbox_FramebufferWindowSet(uint32_t fb_va, uint32_t pitch)
         s_fb_pitch = pitch;
 }
 
-/* ponytail: the SDL window shows the surface unscaled; 2x2 anti-aliased
- * surfaces (#162) come through at twice the height until it honours this. */
-void xbox_FramebufferWindowSetAA(uint32_t sy) { (void)sy; }
+void xbox_FramebufferWindowSetAA(uint32_t sy)
+{
+    s_aa_sy = (sy >= 2u) ? 2u : 1u;
+}
 
 /* The window is opened by xbox_HostWindowMain, on the main thread. */
 void xbox_FramebufferWindowStart(void) {}
 
 /* The back slot is filled: make it the ready one. An unshown ready frame is
  * overwritten (dropped), never waited for. */
-static void publish(uint32_t bpp)
+static void publish(uint32_t w, uint32_t h, uint32_t bpp)
 {
-    s_slot[s_back].bpp = bpp;          /* only this thread touches s_back */
+    s_slot[s_back].w   = w;            /* only this thread touches s_back */
+    s_slot[s_back].h   = h;
+    s_slot[s_back].bpp = bpp;
     pthread_mutex_lock(&s_lock);
     {
         int t = s_ready;
@@ -131,12 +137,17 @@ static void present_copy(uint32_t fb_va, uint32_t pitch)
 {
     struct fb_slot *s = &s_slot[s_back];
     const uint8_t *src;
-    uint32_t bpp = pitch / FB_W, y;
+    uint32_t w = FB_W, h = FB_H, bpp, y;
     size_t need;
 
+    if (pitch >= FB_W * 8u && (s_aa_sy >= 2u || pitch == 5120u)) {
+        w = FB_W * 2u;
+        h = FB_H * 2u;
+    }
+    bpp = pitch / w;
     if (bpp != 2 && bpp != 4)
         return;
-    need = (size_t)FB_W * FB_H * bpp;
+    need = (size_t)w * h * bpp;
     if (s->cap < need) {
         uint8_t *n = (uint8_t *)realloc(s->px, need);
         if (!n)
@@ -145,10 +156,10 @@ static void present_copy(uint32_t fb_va, uint32_t pitch)
         s->cap = need;
     }
     src = (const uint8_t *)((uintptr_t)fb_va + xbox_GetMemoryOffset());
-    for (y = 0; y < FB_H; y++)
-        memcpy(s->px + (size_t)y * FB_W * bpp, src + (size_t)y * pitch,
-               (size_t)FB_W * bpp);
-    publish(bpp);
+    for (y = 0; y < h; y++)
+        memcpy(s->px + (size_t)y * w * bpp, src + (size_t)y * pitch,
+               (size_t)w * bpp);
+    publish(w, h, bpp);
 }
 
 /* Called by the pushbuffer executor when the title flips. */
@@ -274,10 +285,10 @@ int xbox_HostWindowMain(int (*guest_main)(void))
     SDL_Window *win;
     SDL_Renderer *ren;
     SDL_Texture *tex = NULL;
-    uint32_t tex_bpp = 0;
+    uint32_t tex_w = 0, tex_h = 0, tex_bpp = 0;
     uint64_t shown_seq = 0, t_title = 0, flips_title = 0;
     const char *e;
-    int vsync, scale, quit = 0, guest_done = 0, dirty = 1;
+    int vsync, scale, win_w, win_h, is_fs = 0, quit = 0, guest_done = 0, dirty = 1;
 
     /* Ctrl-C and SIGTERM keep their default meaning; SDL would turn them
      * into an SDL_QUIT that a headless run never reads. Set before the
@@ -292,8 +303,21 @@ int xbox_HostWindowMain(int (*guest_main)(void))
     scale = e ? atoi(e) : 2;
     if (scale < 1 || scale > 8)
         scale = 2;
+    win_w = (int)FB_W * scale;
+    win_h = (int)FB_H * scale;
+    {
+        const char *ww = getenv("RECOMP_WINDOW_WIDTH");
+        const char *wh = getenv("RECOMP_WINDOW_HEIGHT");
+        if (ww && wh) {
+            int nw = atoi(ww), nh = atoi(wh);
+            if (nw >= 320 && nw <= 7680 && nh >= 240 && nh <= 4320) {
+                win_w = nw;
+                win_h = nh;
+            }
+        }
+    }
 
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
     if (SDL_Init(FBWIN_SDL_SUBSYSTEMS) != 0) {
         fprintf(stderr, "  [FBWIN] SDL video unavailable (%s); running headless\n",
                 SDL_GetError());
@@ -301,12 +325,15 @@ int xbox_HostWindowMain(int (*guest_main)(void))
     }
     /* Honor the same fullscreen environment setting as the Windows presenter. */
     Uint32 window_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-    if (env_on("RECOMP_FULLSCREEN"))
+    if (env_on("RECOMP_FULLSCREEN")) {
         window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+        is_fs = 1;
+    }
 
     win = SDL_CreateWindow(s_title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                           (int)FB_W * scale, (int)FB_H * scale,
-                           window_flags);
+                           win_w, win_h, window_flags);
+    if (win && is_fs)
+        SDL_ShowCursor(SDL_DISABLE);
     ren = win ? SDL_CreateRenderer(win, -1,
                                    vsync ? SDL_RENDERER_PRESENTVSYNC : 0)
               : NULL;
@@ -356,7 +383,7 @@ int xbox_HostWindowMain(int (*guest_main)(void))
         SDL_Event ev;
         uint64_t seq, now;
         const uint8_t *px = NULL;
-        uint32_t bpp = 0, pitch = 0;
+        uint32_t w = FB_W, h = FB_H, bpp = 0, pitch = 0;
 
         /* Before the first flip, poll at the display rate: the window then
          * reads the display surface itself. After, the flip's event wakes
@@ -372,6 +399,15 @@ int xbox_HostWindowMain(int (*guest_main)(void))
                     guest_done = 1;
                 else if (ev.type == s_frame_event)
                     __atomic_store_n(&s_wake_pending, 0, __ATOMIC_RELEASE);
+                else if (ev.type == SDL_KEYDOWN && !ev.key.repeat
+                         && (ev.key.keysym.sym == SDLK_F11
+                             || (ev.key.keysym.sym == SDLK_RETURN
+                                 && (ev.key.keysym.mod & KMOD_ALT)))) {
+                    is_fs = !is_fs;
+                    SDL_SetWindowFullscreen(win, is_fs ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+                    SDL_ShowCursor(is_fs ? SDL_DISABLE : SDL_ENABLE);
+                    dirty = 1;
+                }
                 else if (ev.type == SDL_WINDOWEVENT
                          && (ev.window.event == SDL_WINDOWEVENT_EXPOSED
                              || ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED))
@@ -391,23 +427,33 @@ int xbox_HostWindowMain(int (*guest_main)(void))
         if (seq != shown_seq) {
             shown_seq = seq;
             px = s_slot[s_front].px;
+            w = s_slot[s_front].w ? s_slot[s_front].w : FB_W;
+            h = s_slot[s_front].h ? s_slot[s_front].h : FB_H;
             bpp = s_slot[s_front].bpp;
-            pitch = FB_W * bpp;
+            pitch = w * bpp;
         } else if (!shown_seq && s_fb_va && s_fb_pitch) {
             /* No flip yet: the display surface, as the GDI window reads it. */
-            bpp = s_fb_pitch / FB_W;
+            if (s_fb_pitch >= FB_W * 8u && (s_aa_sy >= 2u || s_fb_pitch == 5120u)) {
+                w = FB_W * 2u;
+                h = FB_H * 2u;
+            }
+            bpp = s_fb_pitch / w;
             pitch = s_fb_pitch;
             if (bpp == 2 || bpp == 4)
                 px = (const uint8_t *)((uintptr_t)s_fb_va + xbox_GetMemoryOffset());
         }
         if (px) {
-            if (!tex || bpp != tex_bpp) {
+            if (!tex || w != tex_w || h != tex_h || bpp != tex_bpp) {
                 if (tex)
                     SDL_DestroyTexture(tex);
                 tex = SDL_CreateTexture(ren, bpp == 4 ? SDL_PIXELFORMAT_RGB888
                                                       : SDL_PIXELFORMAT_RGB565,
                                         SDL_TEXTUREACCESS_STREAMING,
-                                        (int)FB_W, (int)FB_H);
+                                        (int)w, (int)h);
+                if (tex && !env_on("RECOMP_ASPECT_STRETCH"))
+                    SDL_RenderSetLogicalSize(ren, (int)w, (int)h);
+                tex_w = w;
+                tex_h = h;
                 tex_bpp = bpp;
             }
             if (tex)
