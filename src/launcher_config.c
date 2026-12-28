@@ -97,13 +97,40 @@ static int file_exists(const char *path)
 #endif
 }
 
-static void make_dir(const char *path)
+static void make_dir_one(const char *path)
 {
 #ifdef _WIN32
     CreateDirectoryA(path, NULL);
 #else
     mkdir(path, 0755);
 #endif
+}
+
+static void make_dir_recursive(const char *path)
+{
+    char tmp[LAUNCHER_PATH_MAX * 2];
+    size_t len, i;
+
+    if (!path || !*path) return;
+    len = strlen(path);
+    if (len >= sizeof(tmp)) return;
+    memcpy(tmp, path, len + 1);
+
+    for (i = 0; i < len; i++) {
+        if (tmp[i] == '/' || tmp[i] == '\\')
+            tmp[i] = CFG_SEP;
+    }
+    for (i = 1; i < len; i++) {
+        if (tmp[i] == CFG_SEP) {
+#ifdef _WIN32
+            if (i == 2 && tmp[1] == ':') continue; /* drive root like C:\ */
+#endif
+            tmp[i] = '\0';
+            make_dir_one(tmp);
+            tmp[i] = CFG_SEP;
+        }
+    }
+    make_dir_one(tmp);
 }
 
 static void path_parent(char *path)
@@ -501,7 +528,7 @@ void launcher_config_load(LauncherConfig *cfg)
     }
 
     if (!dir_exists(cfg->save_dir))
-        make_dir(cfg->save_dir);
+        make_dir_recursive(cfg->save_dir);
 }
 
 #ifdef _WIN32
@@ -516,6 +543,13 @@ static int write_ini_int(const char *sec, const char *key, int val, const char *
 int launcher_config_save(const LauncherConfig *cfg)
 {
     const char *ini = cfg->config_path;
+    {
+        char parent[LAUNCHER_PATH_MAX];
+        copy_str(parent, sizeof(parent), ini);
+        path_parent(parent);
+        if (parent[0] && !dir_exists(parent))
+            make_dir_recursive(parent);
+    }
 #ifdef _WIN32
     int ok = 1;
     ok &= WritePrivateProfileStringA("Paths", "game_dir", cfg->game_dir, ini) ? 1 : 0;

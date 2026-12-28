@@ -793,9 +793,13 @@ int main(int argc, char **argv)
     int write_config = 0;
     int opt_fs       = -1;
     int opt_stretch  = -1;
+    int opt_vsync    = -1;
     int opt_fps      = -1;
     int opt_mute     = -1;
+    int opt_kbd      = -1;
     int opt_show_fps = -1;
+    int opt_w        = 0;
+    int opt_h        = 0;
     int i;
 
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -812,33 +816,53 @@ int main(int argc, char **argv)
                    "  --launcher                     Print active sims_launcher.ini settings and exit\n"
                    "  --write-config                 Save active settings (including CLI flags) to sims_launcher.ini\n"
                    "  --config <path.ini>            Load/save settings from a custom INI path\n"
+                   "  --resolution <WxH>             Set window size (e.g. 1280x960, 1280x800, 1920x1080)\n"
                    "  --fullscreen / --windowed      Start in borderless fullscreen or windowed mode\n"
                    "  --stretch                      Stretch image to fill window (default: 4:3 pillarbox)\n"
+                   "  --vsync / --no-vsync           Enable or disable VSync\n"
                    "  --60fps / --30fps              Unlock 60 FPS or lock to original 30 FPS\n"
                    "  --mute                         Mute audio output (keeps APU handshake active)\n"
+                   "  --no-keyboard                  Disable keyboard-to-pad forwarding (gamepad only)\n"
                    "  --fps                          Show live FPS & draw count in the window title (F2 toggles)\n"
                    "  --inspect-iso <file.iso>       Inspect an Original Xbox ISO image\n"
                    "  --extract-iso <iso> <out_dir>  Extract an Original Xbox ISO to <out_dir>\n\n"
                    "In-Game Hotkeys:\n"
-                   "  F11 or Alt+Enter               Toggle borderless fullscreen\n"
+                   "  F11 or Alt+Enter               Toggle borderless fullscreen (Ctrl+Cmd+F on macOS)\n"
                    "  F2                             Toggle live FPS counter in title bar\n");
             return 0;
         } else if (strcmp(a, "--launcher") == 0) {
             show_config = 1;
         } else if (strcmp(a, "--write-config") == 0) {
             write_config = 1;
+        } else if ((strcmp(a, "--resolution") == 0 || strcmp(a, "--res") == 0) && i + 1 < argc) {
+            int rw = 0, rh = 0;
+            const char *spec = argv[++i];
+            if (sscanf(spec, "%dx%d", &rw, &rh) == 2
+                && rw >= 320 && rw <= 7680 && rh >= 240 && rh <= 4320) {
+                opt_w = rw;
+                opt_h = rh;
+            } else {
+                fprintf(stderr, "Invalid --resolution '%s' (expected WxH, e.g. 1280x960)\n", spec);
+                return 1;
+            }
         } else if (strcmp(a, "--fullscreen") == 0) {
             opt_fs = 1;
         } else if (strcmp(a, "--windowed") == 0) {
             opt_fs = 0;
         } else if (strcmp(a, "--stretch") == 0) {
             opt_stretch = 1;
+        } else if (strcmp(a, "--vsync") == 0) {
+            opt_vsync = 1;
+        } else if (strcmp(a, "--no-vsync") == 0) {
+            opt_vsync = 0;
         } else if (strcmp(a, "--60fps") == 0) {
             opt_fps = 60;
         } else if (strcmp(a, "--30fps") == 0) {
             opt_fps = 30;
         } else if (strcmp(a, "--mute") == 0) {
             opt_mute = 1;
+        } else if (strcmp(a, "--no-keyboard") == 0) {
+            opt_kbd = 0;
         } else if (strcmp(a, "--fps") == 0) {
             opt_show_fps = 1;
         } else if (strcmp(a, "--play") == 0 || strcmp(a, "--no-launcher") == 0) {
@@ -873,6 +897,9 @@ int main(int argc, char **argv)
             }
             printf("[XISO] Extracted successfully to: %s\n", out);
             return 0;
+        } else {
+            fprintf(stderr, "Unknown option: %s (run with --help for usage)\n", a);
+            return 1;
         }
     }
 
@@ -887,10 +914,16 @@ int main(int argc, char **argv)
             snprintf(s_posix_cfg.save_dir, sizeof(s_posix_cfg.save_dir), "%s", env_save);
     }
 
-    if (opt_fs >= 0)      s_posix_cfg.fullscreen     = opt_fs;
-    if (opt_stretch >= 0) s_posix_cfg.aspect_stretch = opt_stretch;
-    if (opt_fps > 0)      s_posix_cfg.target_fps     = opt_fps;
-    if (opt_mute >= 0)    s_posix_cfg.audio_enable   = opt_mute ? 0 : 1;
+    if (opt_w > 0 && opt_h > 0) {
+        s_posix_cfg.win_width  = opt_w;
+        s_posix_cfg.win_height = opt_h;
+    }
+    if (opt_fs >= 0)      s_posix_cfg.fullscreen      = opt_fs;
+    if (opt_stretch >= 0) s_posix_cfg.aspect_stretch  = opt_stretch;
+    if (opt_vsync >= 0)   s_posix_cfg.vsync           = opt_vsync;
+    if (opt_fps > 0)      s_posix_cfg.target_fps      = opt_fps;
+    if (opt_mute >= 0)    s_posix_cfg.audio_enable    = opt_mute ? 0 : 1;
+    if (opt_kbd >= 0)     s_posix_cfg.keyboard_enable = opt_kbd;
 
     if (write_config) {
         if (launcher_config_save(&s_posix_cfg))

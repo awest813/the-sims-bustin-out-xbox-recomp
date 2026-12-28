@@ -99,11 +99,16 @@ jobs:
           ./build_full/sims_bustin_out_recomp --launcher | tee /tmp/ci_launcher_out.txt
           grep -q "Resolution : 1280x960" /tmp/ci_launcher_out.txt
           grep -q "Target FPS : 30 FPS" /tmp/ci_launcher_out.txt
-          ./build_full/sims_bustin_out_recomp --config /tmp/ci_test.ini --60fps --fullscreen --stretch --mute --write-config --launcher
-          test -f /tmp/ci_test.ini
-          grep -q "target_fps=60" /tmp/ci_test.ini
-          grep -q "fullscreen=1" /tmp/ci_test.ini
-          grep -q "audio_enable=0" /tmp/ci_test.ini
+          ./build_full/sims_bustin_out_recomp --config /tmp/ci_nested/ci_test.ini --resolution 1280x800 --60fps --fullscreen --stretch --no-vsync --mute --no-keyboard --write-config --launcher
+          test -f /tmp/ci_nested/ci_test.ini
+          grep -q "width=1280" /tmp/ci_nested/ci_test.ini
+          grep -q "height=800" /tmp/ci_nested/ci_test.ini
+          grep -q "target_fps=60" /tmp/ci_nested/ci_test.ini
+          grep -q "fullscreen=1" /tmp/ci_nested/ci_test.ini
+          grep -q "vsync=0" /tmp/ci_nested/ci_test.ini
+          grep -q "audio_enable=0" /tmp/ci_nested/ci_test.ini
+          grep -q "keyboard_enable=0" /tmp/ci_nested/ci_test.ini
+          ! ./build_full/sims_bustin_out_recomp --bogus-flag 2>/dev/null
           gcc -std=c11 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64 \
             -Isrc -Ithird_party/xboxrecomp/src/video -Ithird_party/xboxrecomp/src/nv2a \
             tests/test_port.c src/xiso_extract.c src/launcher_config.c -o /tmp/test_port
@@ -168,11 +173,16 @@ jobs:
           ./build_full/sims_bustin_out_recomp --launcher | tee /tmp/ci_launcher_out.txt
           grep -q "Resolution : 1280x960" /tmp/ci_launcher_out.txt
           grep -q "Target FPS : 30 FPS" /tmp/ci_launcher_out.txt
-          ./build_full/sims_bustin_out_recomp --config /tmp/ci_test.ini --60fps --fullscreen --stretch --mute --write-config --launcher
-          test -f /tmp/ci_test.ini
-          grep -q "target_fps=60" /tmp/ci_test.ini
-          grep -q "fullscreen=1" /tmp/ci_test.ini
-          grep -q "audio_enable=0" /tmp/ci_test.ini
+          ./build_full/sims_bustin_out_recomp --config /tmp/ci_nested/ci_test.ini --resolution 1280x800 --60fps --fullscreen --stretch --no-vsync --mute --no-keyboard --write-config --launcher
+          test -f /tmp/ci_nested/ci_test.ini
+          grep -q "width=1280" /tmp/ci_nested/ci_test.ini
+          grep -q "height=800" /tmp/ci_nested/ci_test.ini
+          grep -q "target_fps=60" /tmp/ci_nested/ci_test.ini
+          grep -q "fullscreen=1" /tmp/ci_nested/ci_test.ini
+          grep -q "vsync=0" /tmp/ci_nested/ci_test.ini
+          grep -q "audio_enable=0" /tmp/ci_nested/ci_test.ini
+          grep -q "keyboard_enable=0" /tmp/ci_nested/ci_test.ini
+          ! ./build_full/sims_bustin_out_recomp --bogus-flag 2>/dev/null
           clang -std=c11 -O2 -Wall -Wextra -Werror \
             -Isrc -Ithird_party/xboxrecomp/src/video -Ithird_party/xboxrecomp/src/nv2a \
             tests/test_port.c src/xiso_extract.c src/launcher_config.c -o /tmp/test_port

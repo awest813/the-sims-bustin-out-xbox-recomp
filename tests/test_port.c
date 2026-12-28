@@ -210,12 +210,17 @@ static void test_launcher_config(void)
     const char *v;
 
 #ifdef _WIN32
-    snprintf(ini_path, sizeof(ini_path), "%s\\sims_ci_launcher.ini", tmp);
+    snprintf(ini_path, sizeof(ini_path), "%s\\sims_ci_nested\\cfg\\sims_ci_launcher.ini", tmp);
 #else
-    snprintf(ini_path, sizeof(ini_path), "%s/sims_ci_launcher.ini", tmp);
+    snprintf(ini_path, sizeof(ini_path), "%s/sims_ci_nested/cfg/sims_ci_launcher.ini", tmp);
 #endif
 
     launcher_config_defaults(&a, ini_path);
+#ifdef _WIN32
+    snprintf(a.save_dir, sizeof(a.save_dir), "%s\\sims_ci_nested\\user\\saves", tmp);
+#else
+    snprintf(a.save_dir, sizeof(a.save_dir), "%s/sims_ci_nested/user/saves", tmp);
+#endif
     a.win_width       = 1920;
     a.win_height      = 1080;
     a.fullscreen      = 1;

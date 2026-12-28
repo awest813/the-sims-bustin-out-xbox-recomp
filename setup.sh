@@ -111,8 +111,15 @@ EOF
 
 install_macos_app_bundle() {
     local app_dir="$REPO_ROOT/The Sims Bustin' Out.app"
+    local icon_key=""
     mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
-    cat > "$app_dir/Contents/Info.plist" <<'PLIST'
+    if [[ -f "$REPO_ROOT/assets/plumbob.ico" ]] && command -v sips >/dev/null 2>&1; then
+        if sips -s format icns "$REPO_ROOT/assets/plumbob.ico" --out "$app_dir/Contents/Resources/AppIcon.icns" >/dev/null 2>&1; then
+            icon_key="    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>"
+        fi
+    fi
+    cat > "$app_dir/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -131,6 +138,7 @@ install_macos_app_bundle() {
     <string>APPL</string>
     <key>CFBundleExecutable</key>
     <string>sims-launcher</string>
+${icon_key}
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
@@ -442,9 +450,16 @@ fi
 echo ""
 echo "[Step 4/4] Building native $PLATFORM executable (Release, $NPROC jobs)..."
 EXE_PATH="$REPO_ROOT/build/sims_bustin_out_recomp"
-if [[ -x "$EXE_PATH" && "$FORCE_BUILD" -eq 0 && "$FORCE_RECOMP" -eq 0 ]] \
-   && [[ "$EXE_PATH" -nt "CMakeLists.txt" ]] \
-   && [[ "$EXE_PATH" -nt "src/recomp/gen/recomp_dispatch.c" ]]; then
+NEEDS_BUILD=0
+if [[ ! -x "$EXE_PATH" || "$FORCE_BUILD" -eq 1 || "$FORCE_RECOMP" -eq 1 ]]; then
+    NEEDS_BUILD=1
+elif [[ "CMakeLists.txt" -nt "$EXE_PATH" || "src/recomp/gen/recomp_dispatch.c" -nt "$EXE_PATH" ]]; then
+    NEEDS_BUILD=1
+elif [[ -n "$(find src third_party/xboxrecomp/src -maxdepth 3 -type f \( -name '*.c' -o -name '*.h' \) -newer "$EXE_PATH" 2>/dev/null | head -n 1)" ]]; then
+    NEEDS_BUILD=1
+fi
+
+if [[ "$NEEDS_BUILD" -eq 0 ]]; then
     ok "Executable is already up-to-date: build/sims_bustin_out_recomp"
 else
     CMAKE_ARGS=(-S . -B build -DCMAKE_BUILD_TYPE=Release)
